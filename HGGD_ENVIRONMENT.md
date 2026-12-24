@@ -53,7 +53,7 @@ has CPU transfer cost; this is not a claim of identical latency to Cupoch.
 
 ## Validation
 
-`hggd-offline-check.py` checks strict model state dictionaries, CUDA FPS/KNN/
+Historical verification on the original PC only (the script and private RGB-D capture are excluded). The original offline check covered strict model state dictionaries, CUDA FPS/KNN/
 ball-query operations, calibrated intrinsics, collision-downsample import and
 the anchor heatmap on an existing frozen RGB-D capture. Results are written to
 `hggd-offline-check.json` when the check is run. It does not open any device.

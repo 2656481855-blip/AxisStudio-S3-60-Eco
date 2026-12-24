@@ -1,0 +1,6 @@
+moveit_setup_assistant_config:
+  urdf:
+    package: s360eco_description
+    relative_path: urdf/xacro/s360eco.xacro
+  srdf:
+    relative_path: config/s360eco.srdf
