@@ -1,0 +1,51 @@
+<header>
+  @brand@
+  <div class="projectBox">
+    <button class="project" id="projectMenu" aria-expanded="false" aria-controls="fileMenu">
+      <i data-icon="Folder" data-size="17"></i><span>示教工程</span><i data-icon="ChevronDown" data-size="14"></i>
+    </button>
+    <div id="fileMenu" hidden>
+      <button id="load"><i data-icon="FolderOpen" data-size="16"></i>导入程序</button>
+      <button id="save"><i data-icon="Download" data-size="16"></i>导出程序</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+  </div>
+  <div class="deviceName"><i data-icon="Bot"></i><strong>S3-60 Eco</strong></div>
+  <div class="spacer"></div>
+  <label class="robotSpeed" title="点动、点位与抓取倍率，200% 对应 20°/s 或 40 mm/s，编排程序独立设速">
+    <span>速度</span><input id="robotSpeed" type="range" min="10" max="200" step="10" value="100" aria-label="机器人统一速度倍率"><output id="robotSpeedValue">100%</output>
+  </label>
+  <span class="linkState" id="deviceStatus"><i></i><span>实机未连接</span></span>
+  <button id="observeAgain" class="headBtn" disabled><i data-icon="Cable" data-size="16"></i><span>连接实测</span></button>
+  <i class="topdivision powerDivider"></i>
+  <div class="powerBar" aria-label="实机伺服与控制进程">
+    <button id="powerOff" class="headBtn" disabled title="尚无可管理的本机专属控制进程" aria-label="下电并结束进程"><i data-icon="Power" data-size="16"></i><span>下电并结束进程</span></button>
+    <button id="powerOn" class="headBtn" disabled title="实机电源服务未连接" aria-label="重新上电"><i data-icon="Zap" data-size="16"></i><span>重新上电</span></button>
+  </div>
+  <button class="square" id="fullScreen" data-icon="Maximize" title="全屏" aria-label="全屏"></button>
+</header>
+<nav class="rail" aria-label="功能栏">
+  <div class="toolTabs">
+    <a href="/program" data-page="program"><i data-icon="Workflow"></i>程序编排</a>
+    <a href="/jog" data-page="jog"><i data-icon="Joystick"></i>实机示教</a>
+    <a href="/points" data-page="points"><i data-icon="MapPin"></i>点位库</a>
+    <a href="/calibration" data-page="calibration"><i data-icon="Crosshair"></i>TCP 标定</a>
+    <a href="/vision" data-page="vision"><i data-icon="ScanLine"></i>视觉抓取</a>
+  </div>
+  <div class="editTools" role="group" aria-label="程序编辑">
+    <span class="vline"></span>
+    <button class="square" id="undo" disabled data-icon="RotateCcw" title="撤销 Ctrl+Z" aria-label="撤销"></button>
+    <button class="square" id="redo" disabled data-icon="RotateCw" title="重做 Ctrl+Y" aria-label="重做"></button>
+    <span class="vline"></span>
+    <button class="square" data-edit="up" data-icon="ArrowUp" title="上移模块" aria-label="上移模块" disabled></button>
+    <button class="square" data-edit="down" data-icon="ArrowDown" title="下移模块" aria-label="下移模块" disabled></button>
+    <button class="square" data-edit="copy" data-icon="Copy" title="复制模块" aria-label="复制模块" disabled></button>
+    <button class="square" data-edit="delete" data-icon="Trash2" title="删除模块" aria-label="删除模块" disabled></button>
+  </div>
+  <div class="spacer"></div>
+  <div class="fileTools">
+    <button id="importFile"><i data-icon="FileUp" data-size="16"></i>导入</button>
+    <button id="exportFile"><i data-icon="FileDown" data-size="16"></i>导出</button>
+  </div>
+  <div id="machineTools"></div>
+</nav>

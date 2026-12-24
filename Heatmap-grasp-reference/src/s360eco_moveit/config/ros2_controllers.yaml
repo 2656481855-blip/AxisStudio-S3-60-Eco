@@ -1,0 +1,36 @@
+# Controllers for demo.launch.py and spawn_controllers.launch.py only.
+# The real robot uses the TCP bridge in run_s360eco_demo.launch.py.
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+    arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    gripper_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+arm_controller:
+  ros__parameters:
+    joints:
+      - Joint1
+      - Joint2
+      - Joint3
+      - Joint4
+      - Joint5
+      - Joint6
+    command_interfaces:
+      - position
+    state_interfaces:
+      - position
+
+gripper_controller:
+  ros__parameters:
+    joints:
+      - Joint_h1
+      - Joint_h2
+      - Joint_q
+    command_interfaces:
+      - position
+    state_interfaces:
+      - position

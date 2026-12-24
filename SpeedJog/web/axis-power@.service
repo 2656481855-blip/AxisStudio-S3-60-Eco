@@ -1,0 +1,19 @@
+[Unit]
+Description=AxisStudio lifecycle service for operator UID %i
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/seuauto/1009/AxisSpeedJog_20261222
+ExecStart=/usr/bin/python3 -B -I /home/seuauto/1009/AxisSpeedJog_20261222/power_supervisor.py --operator-uid %i
+# A daemon restart never kills its controller child or means servo power off.
+KillMode=process
+Restart=on-failure
+RestartSec=2
+LimitRTPRIO=99
+LimitMEMLOCK=infinity
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

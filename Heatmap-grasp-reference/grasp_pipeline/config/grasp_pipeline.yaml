@@ -1,0 +1,87 @@
+# ESTUN S3-60 + Z-EFG-C50 + D435i + YOLO + GraspNet -> MoveIt Grasp Pipeline Config
+# Populated from tcp_calibration/results/calibration_params_final.yaml (2026-12-21)
+
+frames:
+  base_frame: base_link
+  flange_frame: link6
+  tcp_frame: link_e
+  camera_frame: camera_color_optical_frame
+
+calibration:
+  # Recommended 5-pt TCP (drop P1, RMS 3.22 mm)
+  tcp_link6_to_link_e:
+    xyz_m: [0.028200, 0.008340, 0.256270]
+    rpy_rad: [0.0, 0.0, 0.0]
+  # Eye-in-Hand PARK solution (hanging directly on link6 flange)
+  handeye_link6_to_camera:
+    xyz_m: [-0.0454512, -0.0215481, 0.1744839]
+    quat_xyzw: [-0.0147316, 0.0357878, 0.7324535, 0.6797161]
+
+table_and_workspace:
+  # Calibrated table surface average height in base_link (after subtracting 6 mm board thickness)
+  table_z_avg_m: -0.041915
+  # Remove all point cloud points at or below (table_z_avg_m + table_remove_margin_m)
+  table_remove_margin_m: 0.012
+  # Conservative hard safety floor for TCP fingertip Z (far-end table reaches -0.0378 m -> +5 mm margin)
+  safe_grasp_z_min_m: -0.033
+  # Max Z ceiling for task-area point cloud cropping
+  max_object_z_m: 0.35
+  # Task-area XY bounds in base_link (m)
+  x_min_m: -0.28
+  x_max_m: 0.12
+  y_min_m: 0.38
+  y_max_m: 0.72
+  # MoveIt table collision box (thickness 4 cm, top surface at table_z_avg_m)
+  collision_box_size_m: [0.80, 0.80, 0.04]
+
+gripper_z_efg_c50:
+  # GraspNet predicts Franka-style finger-clearance width (often 65-95 mm on metallic cans);
+  # allow up to 100 mm and rank narrowest edge first in grasp_core.py
+  max_width_m: 0.100
+  width_safety_margin_m: 0.000
+  min_width_m: 0.005
+  # Extra shift along TCP +Z (approach direction) to align GraspNet grasp center to real fingertip pinch point
+  approach_depth_offset_m: 0.000
+  # Reject grasps whose raw approach axis tilts more than this angle away from straight down (base_link -Z)
+  max_tilt_from_down_deg: 55.0
+  # Snap accepted grasps to pure vertical top-down approach (base_link -Z) while preserving horizontal closing yaw
+  force_topdown_approach: true
+  # Pre-grasp vertical clearance directly above object (+Z base_link, m)
+  pregrasp_backoff_m: 0.100
+  # Vertical lift height in base_link +Z after closing gripper (m)
+  lift_height_m: 0.120
+  # Verified real hardware I/O polarity on TCP port 11004 / /float_input
+  io_open_value: 0
+  io_close_value: 1
+  gripper_settle_s: 0.8
+
+stabilizer:
+  # Multi-frame clustering to eliminate single-frame Top-1 jitter
+  window_frames: 5
+  min_cluster_hits: 3
+  pos_tol_m: 0.020
+  rot_tol_deg: 20.0
+  min_score: 0.15
+
+# Global initial & return grasping pose "001" (captured from real ESTUN S3-60 on 2026-12-23)
+home_pose_001:
+  name: "001"
+  joints_deg: [85.88, 4.24, 76.06, 19.16, 78.96, 84.46]
+  joints_rad: [1.498951, 0.074003, 1.327553, 0.334432, 1.378042, 1.474024]
+  tcp_xyz_mm: [-155.90, 502.92, 145.71]
+
+place_pose_base:
+  # Default safe drop-off pose (TCP in base_link); adjust to your target bin!
+  xyz_m: [0.18, 0.42, 0.08]
+  rpy_deg: [180.0, 0.0, 0.0]
+
+safety:
+  # SAFE BY DEFAULT: Plan-Only (dry-run) unless explicitly overridden with --execute
+  execute_motion: false
+  velocity_scaling: 0.10
+  acceleration_scaling: 0.10
+  planning_group: manipulator
+  tip_link: link_e
+  planning_time_s: 5.0
+  # Hard cap on J6 rotation from current pose (forbids 180-deg camera flip while keeping full yaw coverage)
+  max_j6_delta_deg: 120.0

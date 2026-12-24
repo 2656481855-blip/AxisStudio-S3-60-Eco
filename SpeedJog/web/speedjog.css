@@ -1,0 +1,77 @@
+:root{--track:118px;--side:clamp(375px,28vw,450px)}
+#center{position:relative}
+#model{visibility:hidden}
+#center .offlineCard{display:none;position:absolute;inset:0 0 var(--track);align-items:center;justify-content:center;flex-direction:column;gap:10px;font-size:13px;color:#677b98;text-align:center;padding:12px}
+#center .offlineCard i{border-radius:16px;padding:16px;background:white;color:var(--blue);box-shadow:0 4px 18px #1e3a720a}
+#center .offlineCard h2{color:#344967}
+#center .offlineCard a{display:inline-flex;align-items:center;justify-content:center;margin-top:10px}
+#center:has(#model:not([style*="visibility: visible"])) .offlineCard{display:flex}
+#stage:has(#model:not([style*="visibility: visible"]))>:not(#model){display:none}
+.machineRow{padding:16px var(--space);border-bottom:1px solid var(--line);background:#f8fbff}
+.machineRow .row{margin-top:13px}
+.machineRow button{flex:1;min-height:34px;font-size:13px;padding:0 9px}
+.bench,.signal{font-size:12px;color:#63728a}
+.bench.ready,.signal.on{color:#087460}
+#leave:not(:disabled){border-color:#efb28d;color:#b3491d}
+#unlock:not(:disabled){color:#bc512c;border-color:#e5946d}
+#availability{font-size:12px;color:#617ba4}
+#inspector{--jheight:clamp(42px,6.6vh,74px)}
+#teachPanel{padding-block:17px}
+#modes{margin-top:14px}#method .segments{margin-top:9px}
+#controls{display:flex;flex:1 0 auto;padding:9px 0}
+#controls .joint{gap:9px}
+#controls .sign{touch-action:none;user-select:none}
+#controls .sign.held{background:var(--blue);color:white;border-color:var(--blue)}
+#controls .sign:disabled:not(.held):hover{background:#fafbfd;border-color:#dae2ed}
+.meter{height:4px;background:#e1e9f4;border-radius:5px;position:relative}
+.meter[style*="--amount"]{background:linear-gradient(to right,#5387ed var(--amount),#e6ecf6 var(--amount))}
+.meter[style*="--amount"]:after{content:"";position:absolute;left:var(--amount);top:50%;width:8px;height:8px;border-radius:50%;border:2px solid var(--blue);background:white;transform:translate(-50%,-50%)}
+.angle{font:14px var(--mono);text-align:right}
+.speed{border-block:1px solid var(--line);padding:11px 0 13px;margin-bottom:13px}
+.speedline{grid-template-columns:auto minmax(52px,1fr) auto;gap:10px;margin:0 0 4px}
+#rate{white-space:nowrap;font-size:13px}
+#teachPanel>.between:not(.panelhead){justify-content:flex-end}
+#teachPanel>.between .subhead{margin-right:auto}
+#teachPanel>.between button{min-width:78px}
+#gripperStatus:not(:empty){margin-top:6px}
+#timeline{flex-direction:row;align-items:center;justify-content:space-between;padding:14px var(--space)}
+#timeline .summary{min-width:0}
+.order{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#orderTitle{font-size:16px}
+#detail{font-size:13px;margin-top:7px;color:#516988}
+#duration{font-size:12px;color:#607390;font-variant-numeric:tabular-nums}
+#timeline.bad #orderTitle,#timeline.bad #detail{color:#b74126}
+.programTools{display:flex;align-items:flex-end;gap:6px;flex-direction:column;flex-shrink:0}
+#captureStatus:empty,#timeline .actions{display:none}
+#poseHud .hudtitle::after{content:' · 实测';font-size:11px;color:#667a93}
+.stopnote{flex:none}
+@media(max-height:780px){
+  :root{--track:95px}
+  #teachPanel{padding-block:11px}
+  #modes{margin-top:8px}
+  #inspector{--jheight:clamp(38px,6vh,49px);--button:32px}
+  .segments button{height:29px}
+  .machineRow{padding-block:11px}
+  .machineRow .row{margin-top:9px}
+  #controls{padding-block:5px}
+  .speed{padding:7px 0;margin-bottom:9px}
+}
+@media(max-width:1050px){
+  :root{--side:354px}
+  #timeline{gap:8px}
+  #recordActual{font-size:12px;padding-inline:7px}
+  .stopnote{display:none}
+}
+@media(max-width:760px){
+  #center .offlineCard{bottom:auto;height:max(345px,45dvh)}
+  #timeline{min-height:96px}
+  #timeline .order strong{font-size:14px}
+  #detail{font-size:12px}
+  #inspector{--jheight:48px}
+  .machineRow button{font-size:12px}
+}
+#sessionActions{gap:9px}
+#sessionActions button{min-height:32px;padding:0 13px;font-size:13px}
+#machineDetail{padding:13px var(--space)}
+@media(max-width:890px){#sessionActions button{padding-inline:8px;font-size:12px}}
+@media(max-width:760px){.rail #machineTools:not(:empty){display:flex;height:45px}}

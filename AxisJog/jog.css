@@ -1,0 +1,46 @@
+header .bench{color:#ffdfaa;background:#ffb04416;border:1px solid #ffbf6b57;border-radius:6px;padding:6px 11px;font-size:13px;white-space:nowrap}
+#status.on{color:#75e5cf}
+html[data-field] #reset,html[data-field] #timeline .actions{display:none!important}
+html[data-field] .bench.ready{color:#9ef9df;border-color:#78e1cc55;background:#40998b25}
+html[data-field] .bench{font-weight:600}
+html[data-field] #timeline .summary{min-width:0}
+html[data-field] #detail{overflow-wrap:anywhere}
+html[data-field] .sign{touch-action:none;user-select:none}
+#timeline{flex-wrap:nowrap}
+#controls{justify-content:center}
+#inspector .joint{min-height:min(8.2vh,80px)}
+#teachPanel .joint .sign{touch-action:none;user-select:none}
+#inspector .sign.held{background:#1b60cc;color:white;border-color:#1b60cc}
+#inspector .sign:disabled:not(.held){opacity:.48}
+#duration,#rate,#availability{font-variant-numeric:tabular-nums}
+#availability{color:#2761af}
+#modeHint{color:#0e5d56;background:#e2f9f3e8;border:1px solid #acdace;font-variant-numeric:tabular-nums}
+#method .segments{margin-top:12px}
+#speedTip{font-variant-numeric:tabular-nums;letter-spacing:0}
+#detail{line-height:1.6}
+#review[hidden],#distance[hidden]{display:none!important}
+#review{flex:none;white-space:nowrap}
+header .swap{border:1px solid #8ea4c460;color:#e4f0ff;padding:5px 9px;text-decoration:none;white-space:nowrap;font:inherit;font-size:13px;border-radius:6px;background:#ffffff0d;cursor:pointer}
+header .swap:disabled{opacity:.5}
+header .swap:hover:not(:disabled){background:#ffffff24}
+@media(max-width:1000px){header:has(.swap) .deviceName{display:none}}
+@media(max-width:780px){header:has(.swap) #status{display:none}header:has(.swap){gap:5px;padding-inline:6px}header .swap{font-size:11px;padding:4px}}
+@media(max-width:570px){header:has(.swap) .brand{display:none}}
+#distance{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px;color:#46566e;margin-top:10px}
+#travel{font:inherit;color:#163e70;border:1px solid #d6e0ec;background:white;padding:6px 9px;border-radius:6px}
+#stage{min-height:0}
+@media(max-width:760px){#timeline{align-items:flex-start;justify-content:center;gap:5px;min-height:0}#timeline .summary{width:auto}#reset{height:30px;min-height:30px;font-size:12px}#inspector .joint{min-height:45px}#timeline{flex-direction:row;align-items:center;justify-content:space-between}header .bench{font-size:11px;padding:5px}#modeHint{transform:none;top:auto;bottom:12px;max-width:54%}}
+@media(max-height:700px) and (min-width:761px){#inspector .joint{min-height:40px}#method .segments{margin-top:6px}#inspector .panel{padding-block:12px}#timeline{padding-block:7px}}
+/* Hold controls must stay under the pointer when the running label changes. */
+@media(max-width:760px){
+ #timeline{flex:0 0 64px;height:64px;min-height:64px;padding:5px 10px}
+ #timeline .order{white-space:nowrap;gap:5px}
+ #timeline #orderTitle{font-size:12px}
+ #timeline #duration{font-size:10px}
+ #timeline #detail{font-size:11px;line-height:1.4}
+ #timeline .actions{flex:0 0 auto}
+ #reset{padding-inline:7px}
+ #modeHint{left:50%;transform:translateX(-50%);white-space:nowrap}
+ .expanded #timeline{display:none}
+}
+@media(max-width:355px){#duration{display:none}}

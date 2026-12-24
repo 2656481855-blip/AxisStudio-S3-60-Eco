@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.STL binary
+*.stl binary
+*.a binary
+*.ps1 text eol=crlf
+*.vbs text eol=crlf
+*.sh text eol=lf

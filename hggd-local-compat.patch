@@ -1,0 +1,96 @@
+diff --git a/customgraspnetAPI/utils/utils.py b/customgraspnetAPI/utils/utils.py
+index f17ba28..045c1c4 100755
+--- a/customgraspnetAPI/utils/utils.py
++++ b/customgraspnetAPI/utils/utils.py
+@@ -34,15 +34,11 @@ def get_camera_intrinsic(camera):
+ 
+     - numpy array of shape (3, 3) of the camera intrinsic matrix.
+     '''
+-    param = o3d.camera.PinholeCameraParameters()
+-    if camera == 'kinect':
+-        param.intrinsic.set_intrinsics(1280, 720, 631.55, 631.21, 638.43,
+-                                       366.50)
+-    elif camera == 'realsense':
+-        param.intrinsic.set_intrinsics(1280, 720, 927.17, 927.37, 651.32,
+-                                       349.62)
+-    intrinsic = param.intrinsic.intrinsic_matrix
+-    return intrinsic
++    # The live adapter supplies the calibrated, resized input intrinsics.
++    # Use the same matrix for grasp projection and point-cloud generation.
++    from dataset.config import get_camera_intrinsic as calibrated_intrinsic
++    return calibrated_intrinsic(camera)
++
+ 
+ 
+ def create_point_cloud_from_depth_image(depth, camera, organized=True):
+diff --git a/dataset/collision_detector.py b/dataset/collision_detector.py
+index 199cece..4094f0a 100644
+--- a/dataset/collision_detector.py
++++ b/dataset/collision_detector.py
+@@ -1,6 +1,9 @@
+ from time import time
+ 
+-import cupoch
++try:
++    import cupoch
++except ImportError:
++    cupoch = None
+ import numpy as np
+ import open3d as o3d
+ import torch
+@@ -38,11 +41,19 @@ class ModelFreeCollisionDetector():
+             raise ValueError(f'Invalid collision detection mode: {mode}')
+ 
+         # down sample to voxel
+-        scene_cloud = cupoch.geometry.PointCloud()
+-        scene_cloud.from_points_dlpack(to_dlpack(scene_points))
+-        scene_cloud = scene_cloud.voxel_down_sample(voxel_size)
+-        self.scene_points = np.array(scene_cloud.points.cpu(),
+-                                     dtype=np.float16)
++        if cupoch is not None:
++            scene_cloud = cupoch.geometry.PointCloud()
++            scene_cloud.from_points_dlpack(to_dlpack(scene_points))
++            scene_cloud = scene_cloud.voxel_down_sample(voxel_size)
++            self.scene_points = np.array(scene_cloud.points.cpu(), dtype=np.float16)
++        else:
++            # Cupoch has no compatible wheel for this isolated Python/CUDA pair.
++            # Keep collision checks intact; only voxel reduction runs on CPU.
++            scene_cloud = o3d.geometry.PointCloud()
++            scene_cloud.points = o3d.utility.Vector3dVector(
++                scene_points.detach().cpu().numpy().astype(np.float64))
++            scene_cloud = scene_cloud.voxel_down_sample(voxel_size)
++            self.scene_points = np.asarray(scene_cloud.points).astype(np.float16)
+         # self.scene_points = scene_points.cpu().numpy()
+ 
+     def detect(self, grasp_group, approach_dist=0.05):
+diff --git a/dataset/config.py b/dataset/config.py
+index 9db4159..5b6750f 100644
+--- a/dataset/config.py
++++ b/dataset/config.py
+@@ -5,9 +5,26 @@ import open3d as o3d
+ 
+ camera = 'realsense'
+ logging.warn(f'Using {camera} camera now!')
++_custom_intrinsic = None
++
++
++def set_custom_intrinsic(intrinsic):
++    """Set the calibrated intrinsics of the input frame, without aliasing it."""
++    global _custom_intrinsic
++    if intrinsic is None:
++        _custom_intrinsic = None
++        return
++    value = np.asarray(intrinsic, dtype=np.float64)
++    if (value.shape != (3, 3) or not np.isfinite(value).all()
++            or value[0, 0] <= 0 or value[1, 1] <= 0
++            or not np.allclose(value[2], [0, 0, 1])):
++        raise ValueError('Expected a finite 3x3 calibrated intrinsic matrix')
++    _custom_intrinsic = value.copy()
+ 
+ 
+ def get_camera_intrinsic(camera=camera):
++    if _custom_intrinsic is not None:
++        return _custom_intrinsic.copy()
+     if camera == 'kinect':
+         intrinsics = np.array([[631.55, 0, 638.43], [0, 631.21, 366.50],
+                                [0, 0, 1]])

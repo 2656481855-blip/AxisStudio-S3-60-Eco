@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="axis-key" content="__AXIS_KEY__">
+<title>AxisStudio · S3-60 Eco 实机示教</title>
+<link rel="stylesheet" href="/axis.css">
+<link rel="stylesheet" href="/panel.css">
+<link rel="icon" href="data:,">
+<script defer src="/model.js"></script>
+<script defer src="/studio.js"></script>
+</head>
+<body>
+<div class="shell">
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 42 40" width="38" height="36" aria-hidden="true">
+      <path d="M1 34 17 5Q18 3 20 3H25L8.3 34Z" fill="#478bff"/>
+      <path d="M23.8 11 27.6 4.5 41 34H33.5Z" fill="#9bc7ff"/>
+      <path d="M13 34 24 17 27.5 25 21 34Z" fill="#4183ff"/>
+    </svg>
+    <b>Axis<span>Studio</span></b>
+  </div>
+  <i class="topdivision"></i>
+
+  <div class="deviceName"><i data-icon="Cpu" data-size="17"></i>S3-60 Eco <small>192.168.10.10</small></div>
+  <div class="spacer"></div>
+  <a href="/jog" class="signal" style="text-decoration:none;color:white">连续点动 ↗</a>
+  <button id="feedback" class="signal" aria-controls="telemetry" aria-expanded="false" title="查看工控机反馈详情"><i></i><span>等候关节反馈</span>⌄</button>
+  <span id="motionLink" class="signal" title="仅显示本机执行节点和网口连接，不代表伺服或安全状态"><i></i><span>等待执行节点</span></span>
+  <button id="arm" disabled>下发已锁定</button>
+</header>
+<div id="workspace">
+  <div id="center">
+    <main id="stage">
+      <canvas id="model" aria-label="S3-60 Eco 三维机械臂，拖动旋转，滚轮缩放，右键平移"></canvas>
+      <div id="renderHint" hidden>当前浏览器无法启动三维渲染</div>
+      <div class="viewDock">
+        <div class="viewLeft">
+          <button class="float" data-act="view"><i data-icon="Box" data-size="17"></i><span id="viewLabel">自由视角</span><i data-icon="ChevronDown" data-size="14"></i></button>
+          <div class="float segtools">
+            <button data-act="grid" class="square" data-icon="Grid3x3" title="显示网格" aria-label="网格"></button>
+            <button data-act="axes" class="square" data-icon="Axis3d" title="工具坐标轴" aria-label="工具坐标轴"></button>
+          </div>
+        </div>
+        <div class="float segtools">
+          <button class="square" data-act="fit" data-icon="Focus" aria-label="视图复位" title="视图复位"></button>
+          <button class="square" data-act="expand" data-icon="Maximize2" aria-label="放大工作区" title="放大工作区"></button>
+        </div>
+      </div>
+      <div class="view-tag" hidden id="modeHint"></div>
+      <div class="zoom float">
+        <button data-icon="Plus" class="square" data-act="zoomIn" aria-label="放大" title="放大"></button>
+        <button data-icon="Minus" class="square" data-act="zoomOut" aria-label="缩小" title="缩小"></button>
+      </div>
+      <canvas id="gizmo" width="180" height="180" aria-label="视图方向"></canvas>
+      <div id="poseHud"></div>
+      <div id="viewInstruction"></div>
+      <div id="dragHandle" hidden data-icon="Move" title="拖动工具中心点"></div>
+    </main>
+
+    <section id="timeline" aria-label="单步预览">
+      <div class="summary">
+        <div class="order"><strong id="orderTitle">单步预览</strong><span id="duration"></span></div>
+        <div id="detail">选择点动方向后，在这里核对目标。</div>
+        <div id="target" hidden></div>
+      </div>
+      <div class="actions">
+        <button id="gpuPlan" class="btn blue" hidden title="从当前实测姿态规划到橙色目标，只在本机回放">cuRobo 规划</button>
+        <button id="clear" class="btn outline" hidden>取消</button>
+        <button id="execute" class="btn blue" disabled>下发已锁定</button>
+      </div>
+    </section>
+  </div>
+  <aside id="inspector" aria-label="示教面板">
+    <div id="teachPanel" class="panel">
+      <div class="between panelhead"><h2>手动控制</h2><span id="availability">等待反馈</span></div>
+      <div id="modes"></div>
+      <div id="method"></div>
+      <div id="controls"></div>
+      <div id="gpuInfo" role="status" hidden></div>
+      <div class="speed">
+        <label class="speedline"><span class="subhead" id="speedName">示教速度</span>
+          <input class="range" id="speed" aria-label="示教速度" type="range" min="1" max="10" value="1" step="1">
+          <output id="rate" for="speed">1%</output>
+        </label>
+        <div class="between"><small>1%</small><small id="speedTip">调速后需重新预览</small><small>10%</small></div>
+      </div>
+    </div>
+  </aside>
+</div>
+<footer>
+  <div id="notice"><i data-icon="Radio" data-size="15"></i><span role="status" id="eventText">正在连接本机服务</span></div>
+  <span class="stopnote"><i data-icon="TriangleAlert" data-size="14"></i>网页不能急停 · 停机请用现场硬件</span>
+</footer>
+</div>
+<div id="menu" hidden></div>
+<aside id="telemetry" hidden aria-label="工控机反馈详情">
+  <div class="between"><strong>工控机反馈</strong><button id="hideTelemetry" aria-label="关闭反馈详情">×</button></div>
+  <div class="stat"><span>位置反馈 · 11002</span><b id="statRate">等待数据</b></div>
+  <div class="stat"><span>本机 ROS 至接口</span><b id="statAge">—</b></div>
+  <div class="stat"><span>本机运动连接 · 11000</span><b id="statLink">未连接</b></div>
+  <div class="stat"><span>硬件急停 / 示教开关</span><b>未上报</b></div>
+  <div class="stat"><span>接收回执 / 待执行轨迹</span><b>未上报</b></div>
+  <div class="counts" id="counts"></div>
+  <small>Inc 由反馈角度按项目编码器参数换算。刷新不代表机器人在运动。</small>
+  <div class="stat"><span>驱动快照</span><b id="driveSource">未取得</b></div>
+  <div id="driveAlert" hidden></div>
+  <div id="driveWords" hidden></div>
+  <small id="driveInfo">运行 05 采集。只在静止且六轴位置匹配时显示。</small>
+</aside>
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <h2 id="dialogTitle">解锁实机单步</h2>
+  <p>S3-60 Eco · 192.168.10.10</p>
+  <div class="caution">工控机收到轨迹时可能请求上使能。旧接口没有执行回执，异常分包可能导致误动。页面只读得到关节位置，无法判断硬件安全状态或撤回动作。</div>
+  <label><input type="checkbox" value="framing">现场已核对原 ROS 2 接收程序及其分包风险，确认当前工控机可按原接口进行低速单步示教。</label>
+  <label><input type="checkbox" value="site">已核对实机、工具标定与周围间隙，运动区无人、无障碍物。</label>
+  <label><input type="checkbox" value="enable">已确认现场为受控示教状态，硬件急停和松手即停有效，操作时由我掌握硬件使能。</label>
+  <label><input type="checkbox" value="exclusive">已确认本机独占控制，控制器无未完成的轨迹。</label>
+  <p>解锁本身不移动机器人。先选一步，核对后按住下发。失焦或 90 秒后重新锁定。</p>
+  <div class="actions"><button class="btn outline" id="back">取消</button><button class="btn amber" id="accept" disabled>确认解锁单步</button></div>
+</dialog>
+<noscript>请启用 JavaScript 以查看关节数据。页面未启用运动。</noscript>
+</body>
+</html>

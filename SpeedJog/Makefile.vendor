@@ -1,0 +1,38 @@
+# Isolated candidate: never overwrites or starts the running controller.
+CXX ?= g++
+MESH_DEPS ?= $(HOME)/axis-mesh-deps/install
+AXIS := ../AxisJog
+FLAGS := -std=c++17 -O2 -pthread -DAXIS_VENDOR_MESH -DFCL_STATIC_DEFINE -isystem $(MESH_DEPS)/include -isystem controller/eigen -Icontroller -I$(AXIS) -I$(AXIS)/compat -Ibuild/vendor
+LIBS := $(MESH_DEPS)/lib/libfcl.a $(MESH_DEPS)/lib/libccd.a
+OBJ := $(addprefix build/vendor/,kinematics.o jog.o roscomm.o controller.o field.o program.o)
+MESH := build/vendor/vendor_mesh.o build/vendor/vendor_mesh_data.o
+SOURCES := controller/main.cpp controller/entry_support.cpp controller/startup.cpp controller/speed_jog.cpp controller/reset_service.cpp controller/gripper_service.cpp controller/power_service.cpp controller/axis.cpp controller/general_6s.cpp
+all: bin/check_program_upload.vendor bin/axis_speed_jog.vendor bin/read_startup.vendor
+build/vendor/vendor_mesh_data.hpp: tools/build_vendor_mesh_assets.py
+	python3 $<
+build/vendor/vendor_mesh_data.o: build/vendor/vendor_mesh_data.hpp
+	cd build/vendor && ld -r -b binary vendor_mesh.bin -o vendor_mesh_data.raw.o
+	objcopy --rename-section .data=.rodata,alloc,load,readonly,data,contents build/vendor/vendor_mesh_data.raw.o $@
+build/vendor/%.o: $(AXIS)/%.cpp $(AXIS)/jog.hpp $(AXIS)/vendor_mesh.hpp $(AXIS)/model_config.hpp Makefile.vendor
+	mkdir -p build/vendor
+	$(CXX) $(FLAGS) -DEIGEN_RUNTIME_NO_MALLOC -c $< -o $@
+build/vendor/vendor_mesh.o: controller/vendor_mesh.cpp build/vendor/vendor_mesh_data.hpp Makefile.vendor
+	$(CXX) $(FLAGS) -Wall -Wextra -Werror -c $< -o $@
+bin/check_program_upload.vendor: tools/check_program_upload.cpp build/vendor/kinematics.o build/vendor/program.o $(MESH)
+	$(CXX) $(FLAGS) -static -Wl,-z,noexecstack $^ $(LIBS) -o $@
+bin/axis_speed_jog.vendor: $(SOURCES) $(OBJ) $(MESH)
+	$(CXX) $(FLAGS) -static -Wl,-z,noexecstack $^ $(LIBS) controller/libethercat.a -lrt -o $@
+bin/read_startup.vendor: tests/read_startup.cpp controller/startup.cpp build/vendor/kinematics.o $(MESH)
+	$(CXX) $(FLAGS) -static -Wl,-z,noexecstack $^ $(LIBS) controller/libethercat.a -lrt -o $@
+build/vendor/bench_mesh: tests/bench_vendor_mesh.cpp build/vendor/kinematics.o $(MESH)
+	$(CXX) $(FLAGS) -static -Wl,-z,noexecstack $^ $(LIBS) -o $@
+build/vendor/check_mesh_states: tools/check_mesh_states.cpp build/vendor/kinematics.o $(MESH)
+	$(CXX) $(FLAGS) -static -Wl,-z,noexecstack $^ $(LIBS) -o $@
+build/vendor/check_program: tests/test_program.cpp $(OBJ) $(MESH)
+	$(CXX) $(FLAGS) -static -Wl,-z,noexecstack $^ $(LIBS) -o $@
+.PHONY: all
+
+bin/program_planner.vendor: tools/program_planner.cpp build/vendor/kinematics.o $(MESH)
+	$(CXX) $(FLAGS) -static -Wl,-z,noexecstack $^ $(LIBS) -o $@
+bin/check_segment.vendor: tests/check_segment.cpp build/vendor/kinematics.o $(MESH)
+	$(CXX) $(FLAGS) -static -Wl,-z,noexecstack $^ $(LIBS) -o $@

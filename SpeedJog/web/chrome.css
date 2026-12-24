@@ -1,0 +1,145 @@
+:root{--blue:#3168eb;--pale:#edf3ff;--ink:#182742;--muted:#6e809b;--line:#dfe6ef;--rail:82px;--space:22px;--head:62px;--status:34px}
+body{font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+a{color:inherit;text-decoration:none}
+button:disabled:hover{cursor:default;filter:none}
+button:disabled{pointer-events:auto}
+button:disabled:not(.blue,.held,.holding):hover{color:inherit}
+header{background:#162238;gap:14px;white-space:nowrap;padding:0 20px}
+header .brand{gap:8px}
+header .brand svg{width:35px}
+header .brand b{font-size:21px}
+header .deviceName{display:flex;align-items:center;color:#e6eefc;gap:7px;padding:0 2px}
+header .deviceName strong{font-weight:500;letter-spacing:.2px}
+header .project{font-size:13px;color:#e7edfb}
+.projectBox{position:relative}
+#fileMenu,#menu{background:white;border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 30px #20345a1c;padding:5px;min-width:142px;z-index:20;color:var(--ink)}
+#fileMenu{position:absolute;left:0;top:42px}
+#menu{position:fixed}
+#fileMenu button,#menu button{display:flex;font-weight:400;font-size:13px;width:100%;gap:9px;justify-content:flex-start;color:#344768;border-radius:5px;padding:8px 12px;border:0;box-shadow:none}
+#fileMenu button:hover,#menu button:hover,#menu button.selected{background:var(--pale);color:var(--blue)}
+.linkState,.headBtn,.powerBar{display:flex;align-items:center;gap:7px}
+.linkState{font-size:12px;color:#c2cee1;letter-spacing:.15px}
+.linkState i{width:7px;height:7px;border-radius:50%;background:#94a6c2;box-shadow:0 0 0 4px #a1b3ca18}
+.linkState.online{color:#9debd7}.linkState.online i{background:#5dd6af;box-shadow:0 0 0 4px #58daa61c}
+.linkState.warn{color:#ffbf87}.linkState.warn i{background:#f89954}
+.headBtn{font-size:13px;padding:0 12px;height:33px;border-radius:6px;border:1px solid #ffffff2e;background:#ffffff07;color:#f2f7ff}
+#observeAgain{background:#324665;border-color:#435878}
+#observeAgain:hover:not(:disabled){background:#405982}
+#powerOff:enabled{color:#ffd2bd;border-color:#ffb78955;background:#ff975212}
+#powerOn:enabled{color:#9fe6cb;border-color:#6be1b466;background:#36b99416}
+#powerOff:hover:enabled,#powerOn:hover:enabled{filter:brightness(1.15);background:#ffffff18}
+.headBtn:disabled,.headBtn:disabled:hover{background:#ffffff04;color:#c2cee1!important;opacity:.58}
+.shell{--bar:52px;grid-template-columns:minmax(0,1fr);grid-template-rows:var(--head) var(--bar) minmax(0,1fr) var(--status);grid-template-areas:'head' 'nav' 'workspace' 'foot'}
+.rail{grid-area:nav;display:flex;align-items:center;gap:13px;background:white;border-bottom:1px solid var(--line);padding:0 18px;overflow:auto;scrollbar-width:thin;z-index:2}
+.rail .toolTabs,.editTools,.fileTools{display:flex;gap:4px;align-items:center;flex:none;height:100%}
+.rail .toolTabs a{display:flex;align-items:center;gap:7px;padding:0 15px;color:#516783;height:100%;font-weight:500;white-space:nowrap;border-bottom:3px solid transparent;padding-top:3px}
+.rail .toolTabs a[aria-current]{color:var(--blue);font-weight:600;border-color:var(--blue);background:linear-gradient(0deg,#edf3ff 0%,white 100%)}
+.rail .toolTabs a:hover{color:var(--blue);background:#f4f8ff}
+.vline{height:19px;flex:none;width:1px;background:var(--line);margin:0 8px}
+.editTools .square{color:#4e617b}
+.editTools .square:disabled{color:#647490;opacity:.42}
+.editTools .square:hover:enabled{color:var(--blue);background:var(--pale)}
+.editTools button[data-edit=delete]:hover:enabled{color:#bc432a;background:#fff1ed}
+.fileTools button{padding:7px 12px;gap:6px;font-size:13px;color:#485f80;border-radius:6px}
+.fileTools button:hover{color:var(--blue);background:var(--pale)}
+#machineTools:empty,html:not([data-page=program]) .editTools,html[data-page=jog] .fileTools{display:none}
+#workspace{grid-template-columns:var(--side) minmax(0,1fr);grid-template-areas:'inspector view'}
+#inspector{grid-area:inspector;border-left:none;border-right:1px solid var(--line)}
+#center{grid-area:view}
+.shell.expanded #workspace{grid-template-areas:'view';grid-template-columns:1fr}
+@media(max-height:780px){.shell{--bar:45px}}
+@media(max-width:1050px){
+  .rail{gap:6px;padding-inline:9px}
+  .rail .toolTabs{gap:0}
+  .rail .toolTabs a{padding-inline:10px;gap:5px;font-size:13px}
+  .fileTools button{padding-inline:7px}
+  .editTools{gap:2px}.editTools .square{width:29px}
+  .rail .vline{margin:0 5px}
+}
+@media(max-width:820px){.fileTools{display:none}.rail{gap:4px}}
+#commandNotice{position:fixed;top:calc(var(--head) + 14px);left:50%;transform:translateX(-50%);border:1px solid #ccdbf5;color:#254679;background:#fff;padding:10px 16px;box-shadow:0 4px 22px #10275820;border-radius:8px;z-index:30;max-width:90%;font-size:13px}
+#commandNotice.bad,#notice .bad{color:#bc482e}
+#commandNotice.bad{border-color:#edc0ae}
+#poseHud{left:20px;top:72px;background:#f5f8fcb8;border:1px solid #fff9;padding:11px 12px;border-radius:10px;backdrop-filter:blur(6px)}
+#poseHud .hudtitle{margin-bottom:7px}
+#poseHud .hudline{grid-template-columns:20px 68px 20px;height:22px}
+#poseHud .hudline span{font-size:13px}
+#viewInstruction{font-size:12px}
+#notice i{color:#6483ad}
+#statusExtras{color:#607592}
+footer{padding:0 18px}
+#model{outline:none}
+#stage{min-height:0;min-width:0}
+#inspector,#center,#workspace{min-width:0}
+#inspector{overscroll-behavior:contain}
+#menu {max-height:70vh;overflow:auto}
+@media(max-height:780px){
+  :root{--head:55px;--space:17px;--status:30px}
+  .viewDock{top:12px;left:15px;right:15px}
+  #poseHud{left:15px;top:61px;padding:8px 10px}
+  #poseHud .hudline{height:20px}
+  #gizmo{width:74px;height:74px}
+}
+@media(max-width:1200px){
+  :root{--rail:72px;--space:17px}
+  header{gap:10px;padding:0 14px}
+  .topdivision{margin:0 2px}
+  .headBtn{padding-inline:9px}
+  #viewInstruction{right:12px;gap:8px;font-size:11px}
+}
+@media(max-width:1040px){
+  header .deviceName,header .powerDivider{display:none}
+  .headBtn{padding-inline:7px}
+  .powerBar{gap:5px}
+  header{gap:8px}
+  #poseHud{padding:6px 8px;left:12px;top:62px}
+  #poseHud .hudline{height:18px}
+  .viewDock{left:12px;right:12px;top:12px}
+}
+@media(max-width:900px){
+  header .brand b,header .topdivision,header #fullScreen,#viewInstruction,#statusExtras{display:none}
+  :root{--rail:62px;--space:13px}
+  #poseHud{font-size:11px}
+  #poseHud .hudline{grid-template-columns:18px 53px 18px;height:17px}
+  #poseHud .hudline span{font-size:11px}
+  #gizmo{width:58px;height:58px;bottom:6px;left:6px}
+}
+@media(max-width:760px){
+  .shell{height:auto;min-height:100dvh;grid-template-columns:1fr;grid-template-rows:auto auto 1fr auto;grid-template-areas:'head' 'nav' 'workspace' 'foot'}
+  header{padding:8px;flex-wrap:wrap;gap:6px}
+  .headBtn{font-size:12px;padding-inline:6px;height:30px}
+  header .brand svg{width:28px;height:30px}
+  .rail{border:0;border-bottom:1px solid var(--line);padding:0;flex-wrap:wrap;gap:0;overflow:visible}
+  .rail .toolTabs{width:100%;height:41px;justify-content:space-evenly}
+  .rail .toolTabs a{font-size:12px;padding-inline:5px;gap:3px}
+  .rail .toolTabs svg{width:15px;height:15px}
+  .rail .editTools,#machineTools{height:44px;width:100%;justify-content:center;gap:12px;border-top:1px solid var(--line)}
+  .rail .editTools>.vline:first-child,.rail .spacer{display:none}
+  #machineTools{display:flex;align-items:center}
+  #workspace{grid-template-areas:'view' 'inspector';grid-template-columns:minmax(0,1fr)}
+  #center{grid-template-rows:max(345px,45dvh) auto}
+  #timeline{padding:12px}
+  #inspector{border-left:0;border-top:1px solid var(--line);overflow:visible}
+  .shell.expanded #center{grid-template-rows:calc(100dvh - 160px)}
+  footer{flex-wrap:wrap;padding:9px 12px}
+  #notice span{white-space:normal}
+  header #observeAgain{margin-left:6px}
+  .viewLeft{gap:5px}
+  #poseHud{left:8px;background:#f5f8fc80;backdrop-filter:none}
+  .zoom{right:8px}
+}
+@media(max-width:560px){
+  header .powerBar{width:100%}
+  header .powerBar .headBtn{flex:1}
+  .linkState{font-size:11px}
+  .project{padding-inline:2px;font-size:12px;gap:4px}
+  .headBtn{gap:4px}
+  #poseHud{font-size:10px}
+  #poseHud .hudline span{font-size:10px}
+  #poseHud .hudline{grid-template-columns:14px 44px 16px;gap:3px}
+  #poseHud .hudtitle{gap:3px}
+  #poseHud .hudtitle svg{width:12px}
+}
+
+.robotSpeed{display:flex;align-items:center;gap:9px;color:#dbe4ff;white-space:nowrap;font-size:13px}.robotSpeed input{width:100px;accent-color:#6a87ff}.robotSpeed output{min-width:38px;font-variant-numeric:tabular-nums}#inspector .speed,.targetRate{display:none!important}
+@media(max-width:1200px){.robotSpeed input{width:65px}.deviceName{display:none}}

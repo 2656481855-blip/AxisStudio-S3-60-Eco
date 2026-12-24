@@ -1,0 +1,77 @@
+# joint_limits.yaml
+# This file overwrites or augments joint limits from the URDF
+# All values should use spaces (NO TABS) for indentation
+
+default_velocity_scaling_factor: 0.1
+default_acceleration_scaling_factor: 0.1
+
+joint_limits:
+  Joint1:
+    has_position_limits: true
+    min_position: -2.5
+    max_position: 2.5
+    has_velocity_limits: true
+    max_velocity: 2.62
+    has_acceleration_limits: false
+    max_acceleration: 0
+
+  Joint2:
+    has_position_limits: true
+    min_position: -2.5
+    max_position: 2.5
+    has_velocity_limits: true
+    max_velocity: 2.62
+    has_acceleration_limits: false
+    max_acceleration: 0
+
+  Joint3:
+    has_position_limits: true
+    min_position: -2.0
+    max_position: 2.0
+    has_velocity_limits: true
+    max_velocity: 2.62
+    has_acceleration_limits: false
+    max_acceleration: 0
+
+  Joint4:
+    has_position_limits: true
+    min_position: -2.5
+    max_position: 2.5
+    has_velocity_limits: true
+    max_velocity: 3.14
+    has_acceleration_limits: false
+    max_acceleration: 0
+
+  Joint5:
+    has_position_limits: true
+    min_position: -2.5
+    max_position: 2.5
+    has_velocity_limits: true
+    max_velocity: 3.14
+    has_acceleration_limits: false
+    max_acceleration: 0
+
+  Joint6:
+    has_position_limits: true
+    min_position: -2.5
+    max_position: 2.5
+    has_velocity_limits: true
+    max_velocity: 3.14
+    has_acceleration_limits: false
+    max_acceleration: 0
+    
+  Joint_h1:
+    has_velocity_limits: false
+    max_velocity: 0
+    has_acceleration_limits: false
+    max_acceleration: 0
+  Joint_h2:
+    has_velocity_limits: false
+    max_velocity: 0
+    has_acceleration_limits: false
+    max_acceleration: 0
+  Joint_q:
+    has_velocity_limits: false
+    max_velocity: 0
+    has_acceleration_limits: false
+    max_acceleration: 0

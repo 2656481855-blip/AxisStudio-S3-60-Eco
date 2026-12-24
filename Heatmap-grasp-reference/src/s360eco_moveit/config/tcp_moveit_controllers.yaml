@@ -1,0 +1,5 @@
+# Real execution is handled by the custom /execute_trajectory TCP bridge.
+# Keep mock FollowJointTrajectory controllers out of the real MoveGroup config.
+moveit_controller_manager: moveit_simple_controller_manager/MoveItSimpleControllerManager
+# Leave controller_names undeclared, matching the original TCP configuration.
+# Humble launch parameter evaluation cannot infer the type of an empty array.

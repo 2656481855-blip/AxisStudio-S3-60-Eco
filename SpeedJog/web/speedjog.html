@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN" data-field="true" data-page="@page@">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="axis-key" content="@key@">
+<title>AxisStudio · 实机示教</title>
+<link rel="stylesheet" href="/axis.css">
+<link rel="stylesheet" href="/chrome.css">
+<link rel="stylesheet" href="/speedjog.css">
+<link rel="icon" href="data:,">
+<script defer src="/model.js"></script>
+<script defer src="/teach_book.js"></script>
+<script defer src="/chrome.js"></script>
+<script defer src="/robot_speed.js"></script>
+<script defer src="/speedjog.js"></script>
+</head>
+<body>
+<div class="shell">
+@chrome@
+<div id="workspace">
+  <div id="center">
+    @stage@
+    <div class="offlineCard"><i data-icon="Cable" data-size="30"></i><h2>等待实机反馈</h2><p>控制器就绪后按住方向键即可点动</p><a href="/program" class="btn">程序编排</a></div>
+    <section id="timeline" aria-label="控制器状态">
+      <div class="summary">
+        <div class="order"><strong id="orderTitle">连续点动</strong><span id="duration"></span></div>
+        <div id="detail">按住方向键移动，松开停止。</div>
+      </div>
+      <button id="review" class="btn outline" type="button" hidden>确认告警</button>
+      <div class="programTools">
+        <button id="recordActual" class="btn blue" type="button" disabled><i data-icon="MapPinPlus" data-size="16"></i>记录实测点</button>
+        <a href="/points" class="btn">点位库</a>
+        <small id="captureStatus" role="status"></small>
+      </div>
+      <div class="actions">
+        <button id="reset" class="btn outline" disabled>停止</button>
+      </div>
+    </section>
+  </div>
+  <aside id="inspector" aria-label="示教面板">
+    <div class="machineRow" id="machineDetail">
+      <div class="between"><strong class="bench">实机 · 等待就绪</strong><div class="signal" id="status"><i></i><span>等待实测</span></div></div>
+      <div class="row" id="sessionActions">
+        <button id="leave" class="btn" type="button" disabled>断开点动</button>
+        <button id="unlock" class="btn" type="button" disabled>解除故障锁</button>
+      </div>
+    </div>
+    <div id="teachPanel" class="panel">
+      <div class="between panelhead"><h2>连续点动</h2><span id="availability">等待控制器</span></div>
+      <div id="modes"></div><div id="method"></div>
+      <div id="distance" hidden>
+        <label for="travel">操作方式</label>
+        <select id="travel" aria-label="操作方式">
+          <option value="0">连续 · 按住移动</option>
+          <option value="1">单步 · 0.1° / 0.5 mm</option>
+          <option value="2">单步 · 0.5° / 1 mm</option>
+          <option value="3">单步 · 1° / 2 mm</option>
+        </select>
+      </div>
+      <div id="controls"></div>
+      <div class="speed">
+        <label class="speedline"><span class="subhead">点动速度</span>
+          <input class="range" id="speed" aria-label="点动速度" type="range" min="1" max="20" value="1" step="1">
+          <output id="rate" for="speed">1°/s</output>
+        </label>
+        <div class="between"><small id="speedMin">1°/s</small><small id="speedTip"></small><small id="speedMax">20°/s</small></div>
+      </div>
+      <div class="between">
+        <span class="subhead">夹爪</span>
+        <button id="gripperOpen" class="btn outline" type="button" disabled>张开</button>
+        <button id="gripperClose" class="btn outline" type="button" disabled>闭合</button>
+      </div>
+      <small id="gripperStatus" role="status"></small>
+    </div>
+  </aside>
+</div>
+<footer>
+  <div id="notice"><i data-icon="Radio" data-size="15"></i><span id="eventText" role="status">默认实操 · 按住方向键移动，松开停止</span></div>
+  <span class="stopnote">按住移动 · 松开减速 · Esc 停止</span>
+</footer>
+</div>
+<div id="menu" hidden></div>
+</body></html>

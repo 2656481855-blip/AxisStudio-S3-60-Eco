@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN" data-page="@page@">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="axis-key" content="@key@">
+<title>AxisStudio · 示教编程</title>
+<link rel="stylesheet" href="/axis.css">
+<link rel="stylesheet" href="/chrome.css">
+<link rel="stylesheet" href="/program.css">
+<link rel="stylesheet" href="/tcp_calibration.css">
+<link rel="icon" href="data:,">
+<script defer src="/model.js"></script>
+<script defer src="/teach_book.js"></script>
+<script defer src="/chrome.js"></script>
+<script defer src="/robot_speed.js"></script>
+<script defer src="/program_motion.js"></script>
+<script defer src="/blocks.js"></script>
+<script defer src="/tcp_calibration_math.js"></script>
+<script defer src="/tcp_calibration.js"></script>
+<script defer src="/program.js"></script>
+</head>
+<body>
+<div class="shell">
+@chrome@
+<div id="workspace">
+  <div id="center">
+    @stage@
+    <div id="displayTools" class="row"><button id="actualView" class="btn selected">实测姿态</button><button id="showTrajectory" class="btn">展示轨迹</button><span id="viewState" role="status">等待实测</span></div>
+    <section id="viewTools" aria-label="实测点位记录">
+      <div class="row teaching">
+        <a href="/jog" class="btn"><i data-icon="Joystick" data-size="16"></i>实机示教</a>
+        <div class="spacer"></div>
+        <button id="capture" class="btn" disabled title="读取稳定的实机关节角并记录"><i data-icon="Radio" data-size="16"></i>记录实测点</button>
+      </div>
+    </section>
+  </div>
+  <section id="timeline" aria-label="示教点位">
+      <div class="dockTitle"><h2>点位库 <span id="pointCount" class="count">0</span></h2>
+        <button class="square" data-switch="points" id="allPoints" title="管理全部点位" aria-label="管理全部点位" data-icon="PanelRightOpen" data-size="17"></button>
+      </div>
+      <div class="row pointHead">
+        <small id="pointHint">XYZ / mm</small>
+        <div class="spacer"></div>
+        <button id="rename" class="smallBtn"><i data-icon="Pencil" data-size="14"></i>重命名</button>
+        <button id="removePoint" class="smallBtn" title="删除点位"><i data-icon="Trash2" data-size="14"></i>删除</button>
+      </div>
+      <div id="pointStrip">
+        <button type="button" class="pointScroll" id="pointPrev" data-icon="ChevronLeft" data-size="16" aria-label="上一组点位" hidden></button>
+        <div id="points" aria-label="已记录的点位"></div>
+        <button type="button" class="pointScroll" id="pointNext" data-icon="ChevronRight" data-size="16" aria-label="下一组点位" hidden></button>
+      </div>
+  </section>
+  <aside id="inspector">
+    <section class="bookPanel" id="programPanel" aria-label="程序编排">
+      <div class="between panelTitle">
+        <h2>程序编排</h2>
+        <span class="filemark"><i data-icon="ListTree" data-size="15"></i>主程序</span>
+      </div>
+      <div class="palette">
+        <div class="between"><h3>运动模块</h3><small>拖入程序或点击添加</small></div>
+        <div id="commands" class="row"></div>
+      </div>
+      <div class="sequence row"><h3>程序序列 <span id="count" class="count">0</span></h3><div class="spacer"></div><span class="programStart" title="第一段从当前实测位置开始，后续段衔接上一段终点">起点 <strong>当前位置（实测）</strong></span></div>
+      <div id="blocks" aria-label="程序顺序"></div>
+      <div id="playback">
+        <div class="between"><strong id="playStatus">实机程序</strong><output id="timer">0.0 / 0.0 s</output></div>
+        <div id="programStages" aria-label="程序执行阶段"><span data-program-phase="planning">正在规划</span><span data-program-phase="planned">规划完成</span><span data-program-phase="running">正在运行</span><span data-program-phase="completed">运行结束</span></div>
+        <p id="runMessage" role="status">单击运行，从当前实测位置开始。</p>
+        <input type="range" class="range" id="scrub" min="0" max="1" step=".001" value="0" aria-label="播放进度" disabled>
+        <div class="row playActions">
+          <button id="play" class="btn blue" disabled><i data-icon="Play" data-size="15"></i>运行程序</button>
+          <button id="stop" class="btn" disabled title="取消规划或停止正在运行的程序" aria-label="停止程序"><i data-icon="Square" data-size="14"></i>停止程序</button>
+          <button id="previewPlay" class="btn" disabled>播放轨迹</button>
+          <select aria-label="预览倍速" title="预览倍速" id="pace"><option value="0.5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option><option value="5">5×</option></select>
+        </div>
+      </div>
+    </section>
+    <section class="bookPanel" id="libraryPanel" aria-label="点位管理">
+      <div class="between panelTitle"><h2>点位库</h2><small id="libraryCount"></small></div>
+      <label class="find"><i data-icon="Search" data-size="16"></i><input id="find" type="search" placeholder="搜索点位名称" aria-label="搜索点位名称"></label>
+      <div id="library"></div>
+      <div id="selection"><div class="between"><h3 id="selectedName">未选择点位</h3><small>关节角 · °</small></div><div id="selectedAngles"></div>
+        <div class="row"><button class="btn" id="editName">重命名</button><button class="btn" id="deletePoint">删除</button>
+        </div>
+      </div>
+    </section>
+    <section class="bookPanel" id="calibrationPanel" aria-label="TCP 标定">
+      <div class="between panelTitle"><h2>TCP 标定</h2><a class="smallBtn" href="/jog">实机调整姿态</a></div>
+      <div id="tcpCalibration"></div>
+    </section>
+  </aside>
+</div>
+<footer><div id="notice"><i data-icon="Info" data-size="15"></i><span id="message" role="status">默认显示实测姿态；程序单击运行，手动点动按住移动。</span></div>
+  <div id="statusExtras"><span id="dirty"><i data-icon="CheckCheck" data-size="15"></i>本地保存</span><i></i><span id="sourceNote">等待实测</span></div>
+</footer>
+</div>
+<div id="menu" hidden></div>
+<dialog id="pointDialog"><form id="pointForm"><h2>重命名点位</h2><input id="name" maxlength="32" required aria-label="点位名称"><div class="row"><button class="btn" type="button" id="cancel">取消</button><button class="btn blue" type="submit">保存</button></div></form></dialog>
+</body></html>

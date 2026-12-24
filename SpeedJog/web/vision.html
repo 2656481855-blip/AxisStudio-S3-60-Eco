@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN" data-page="@page@">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="axis-key" content="@key@">
+<title>AxisStudio · 视觉抓取</title>
+<link rel="stylesheet" href="/axis.css">
+<link rel="stylesheet" href="/chrome.css">
+<link rel="stylesheet" href="/vision.css">
+<link rel="icon" href="data:,">
+<script defer src="/model.js"></script>
+<script defer src="/chrome.js"></script>
+<script defer src="/robot_speed.js"></script>
+<script defer src="/vision.js"></script>
+</head>
+<body><div class="shell">
+@chrome@
+<div id="visionWorkspace">
+  <section class="visionPanel visionCapture" aria-label="相机与选物">
+    <div class="visionHeading"><div><span class="eyebrow">01 / 选取目标</span><h2>相机画面</h2></div><span id="cameraBadge" class="visionBadge">未连接</span></div>
+    <div class="visionToolbar">
+      <button id="cameraConnect" class="btn">连接相机</button>
+      <button id="cameraDisconnect" class="btn" disabled>断开相机</button>
+      <div class="spacer"></div><button id="captureFrame" class="btn blue" disabled>拍摄并冻结</button>
+    </div>
+    <div class="cameraStage" id="cameraStage">
+      <img id="cameraImage" alt="相机画面" hidden draggable="false">
+      <canvas id="selectionCanvas" aria-label="在冻结画面中选择目标或添加正负提示点"></canvas>
+      <div id="cameraPlaceholder" class="visionEmpty"><i data-icon="Camera" data-size="34"></i><strong>连接相机查看画面</strong><span>拍摄后选择需要抓取的物体</span></div>
+      <span id="frameBadge" class="frameBadge" hidden>冻结画面</span>
+    </div>
+    <div class="visionToolbar compact">
+      <div class="segments" id="imageMode"><button data-image="live" class="selected">实时画面</button><button data-image="snapshot">冻结选物</button><button data-image="heatmap" hidden>抓取热力图</button></div>
+      <button id="autoSegment" class="btn" disabled>自动分割</button>
+    </div>
+    <div class="selectionTools"><span>画面点击</span><div class="segments" id="promptMode"><button data-prompt="select" class="selected">选目标</button><button data-prompt="positive">＋ 补选</button><button data-prompt="negative">− 排除</button></div><button id="clearPrompts" class="textbtn" disabled>清空提示</button><button id="applyPrompts" class="btn" disabled>更新分割</button></div>
+    <div class="visionToolbar"><strong id="maskCount">分割目标</strong><div class="spacer"></div><button id="cancelMerge" class="textbtn" hidden>取消</button><button id="mergeMasks" class="btn" disabled>合并</button></div>
+    <div id="targetList" class="targetList" aria-label="分割目标列表"><p class="muted">拍摄后点击“自动分割”</p></div>
+    <div class="targetInfo"><strong id="selectedTarget">未选择目标</strong><span id="targetDepth">目标深度 —</span><span id="frameInfo">等待 RGB-D 数据</span></div>
+  </section>
+  <section class="visionPanel visionScene" aria-label="点云抓姿与规划">
+    <div class="visionHeading"><div><span class="eyebrow">02 / 抓姿与路径</span><h2>三维视图</h2></div><span id="cloudInfo" class="visionBadge">等待点云</span></div>
+    <div class="visionToolbar"><div class="segments" id="sceneMode"><button data-scene="cloud" class="selected">点云与抓姿</button><button data-scene="robot" disabled>机器人轨迹</button></div><div class="spacer"></div><button id="fitCloud" class="btn">适应视图</button></div>
+    <div id="visionSceneHost">@stage@<div class="sceneLegend" id="sceneLegend">机器人基座系 · 左键旋转 / 右键平移 / 滚轮缩放</div><div id="cloudPlaceholder" class="cloudPlaceholder">拍摄后显示点云</div></div>
+    <div class="trajectoryBar" id="trajectoryBar" hidden><button id="previewPath" class="btn">播放预览</button><input id="pathScrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="轨迹预览时间"><output id="pathTime">0.00 / 0.00 s</output><span>仅模型预览</span></div>
+    <div class="candidateHeader"><h3>抓姿候选 <span id="candidateCount">0 / 12</span></h3><select id="graspEngine" aria-label="抓姿估计模型"><option value="GraspNet">SAM + GraspNet</option><option value="HGGD">SAM + HGGD</option></select><button id="predictGrasps" class="btn blue" disabled>生成 GraspNet 抓姿</button></div>
+    <div id="graspCandidates" class="graspCandidates"><p class="muted">先选择目标，再生成抓姿</p></div>
+    <div class="visionExecution">
+      <div class="executionTitle"><strong id="executionTitle">等待选物</strong><span id="calibrationState">等待读取标定</span></div>
+      <div class="visionActions"><button id="planApproach" class="btn" disabled>规划接近</button><button id="executeVision" class="btn blue" disabled>张开并执行接近</button><button id="stopVision" class="btn stop" disabled>停止</button></div>
+      <div class="visionActions secondary"><button id="closeGripper" class="btn" disabled>闭合夹爪</button><button id="planLift" class="btn" disabled>确认夹持并规划返回拍照位</button></div>
+      <p id="executionDetail">选取目标并生成抓姿后，先规划，再执行。</p>
+    </div>
+  </section>
+</div>
+<footer><div id="notice"><i data-icon="Info" data-size="15"></i><span id="visionMessage" role="status">视觉结果不会自动启动机器人。</span></div><span id="visionStatus">视觉服务待连接</span></footer>
+</div><div id="menu" hidden></div></body></html>
