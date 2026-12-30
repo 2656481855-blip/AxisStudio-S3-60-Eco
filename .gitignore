@@ -10,6 +10,12 @@ credential.bin
 .model-tools/
 **/run/
 **/runtime/
+**/multiview_groups/
+**/camera_calibration/
+**/active_tcp.json
+!examples/active_tcp.json
+*.station.zip
+*.local.json
 **/build/
 **/bin/
 **/package/

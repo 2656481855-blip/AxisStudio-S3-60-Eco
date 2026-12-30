@@ -157,7 +157,7 @@ int main(){
         const auto c=decode(f);
         assert(c.frame==Frame::Point&&c.action==Action::Start&&c.goal(0)==word*1e-6);
     }
-    for(int speed:{0,21})assert(decode(packet(initial(),100,1,speed),false).action==Action::Lost);
+    for(int speed:{0,41})assert(decode(packet(initial(),100,1,speed),false).action==Action::Lost);
     assert(decode(packet(initial(),100,0),false).action==Action::Lost);
     auto forged=packet(initial(),100,1);forged.header={60,command_type,2,0};
     forged.frame=int(Frame::Point);forged.action=1;forged.reserved=0;

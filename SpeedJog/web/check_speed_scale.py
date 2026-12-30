@@ -19,9 +19,9 @@ class Tests(unittest.TestCase):
   speed,accel=_limits(result)
   self.assertGreater(speed,math.radians(10))
   self.assertLessEqual(speed,math.radians(20))
-  self.assertLessEqual(accel,.20)
+  self.assertLessEqual(accel,.40)
  def test_bad_scale_and_capacity(self):
-  for v in (0,2.1,True,float('nan'),'0.5'):
+  for v in (0,4.1,True,float('nan'),'0.5'):
    with self.assertRaises(ValueError):speed_factor(v)
   nodes=[dict(t_us=0,q=[0.]*6,v=[0.]*6,block=0),dict(t_us=20000000,q=[.01]*6,v=[0.]*6,block=0)]
   with self.assertRaisesRegex(ValueError,'容量'):scale_nodes(nodes,.1)

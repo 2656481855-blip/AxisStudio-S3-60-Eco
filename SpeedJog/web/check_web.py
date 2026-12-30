@@ -59,14 +59,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(calls,[],'readiness must not issue any command')
         with self.assertRaises(ValueError):s.gripper_command('old','open')
         with self.assertRaises(ValueError):s.gripper_command(s.generation,'write 7')
-        s.gripper_command(s.generation,'open')
+        self.assertEqual(s.gripper_command(s.generation,'open'),dict(ok=True,command='open',output=255))
+        self.assertTrue(calls[-1][-1].endswith('--gripper-close'))
         self.assertEqual(len(calls),1)
         self.assertIsNone(s.proc)
         # A connected, stationary Idle session does not need to be left first.
         s.proc=PipeProcess();s.phase='connected';s.latest=sample();s.received=time.monotonic()
         observed['controller'].update(session=True,state=1)
         self.assertTrue(s.view(0)['gripper_ready'])
-        s.gripper_command(s.generation,'close')
+        self.assertEqual(s.gripper_command(s.generation,'close'),dict(ok=True,command='close',output=254))
+        self.assertTrue(calls[-1][-1].endswith('--gripper-open'))
         self.assertEqual(len(calls),2)
         self.assertEqual(s.proc.stdin.getvalue(),b'')
         s.owner='a'*32
@@ -101,6 +103,18 @@ class Tests(unittest.TestCase):
         before=len(calls)
         with self.assertRaisesRegex(ValueError,'不会自动重试'):s.gripper_command(s.generation,'open')
         self.assertEqual(len(calls),before+1)
+        self.assertFalse(s.gripper_pending)
+
+    def test_reversed_gripper_rejects_receipt_echoing_the_ui_command(self):
+        observed={'q':[0.]*6,'controller':{'ready':True,'locked':False,'session':False,'state':0}}
+        calls=[]
+        def wrong_receipt(args,**kwargs):
+            calls.append(args)
+            return types.SimpleNamespace(returncode=0,stdout=b'{"ok":true,"command":"open","output":254}')
+        s=relay.Session(observation=types.SimpleNamespace(view=lambda:(observed,'')),gripper_run=wrong_receipt)
+        with self.assertRaisesRegex(ValueError,'回执与请求不匹配'):
+            s.gripper_command(s.generation,'open')
+        self.assertEqual(calls,[relay.GRIPPER_SSH['close']])
         self.assertFalse(s.gripper_pending)
 
     def test_gripper_ipc_fixed_commands_root_peer_and_receipt(self):
@@ -266,7 +280,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.apply(dict(obj, id='c'*32))
         self.assertEqual(s.proc.stdin.getvalue(),b'')
-        for k, v in [('speed', 21), ('speed', 0), ('axis', 6), ('frame', 3), ('sign', 0)]:
+        for k, v in [('speed', 41), ('speed', 0), ('axis', 6), ('frame', 3), ('sign', 0)]:
             with self.assertRaises(ValueError):
                 s.apply(dict(obj, **{k: v}))
         s.apply(obj)
@@ -315,7 +329,7 @@ class Tests(unittest.TestCase):
         gripper_calls=[]
         def gripper_run(args,**kwargs):
             gripper_calls.append(args)
-            return types.SimpleNamespace(returncode=0,stdout=b'{"ok":true,"command":"open","output":254}')
+            return types.SimpleNamespace(returncode=0,stdout=b'{"ok":true,"command":"close","output":255}')
         observation=types.SimpleNamespace(view=lambda:({'q':[0.]*6,'t':100,'age_ms':0,
             'controller':{'ready':True,'locked':False,'session':False,'state':0,'reason':0}},''))
         s = relay.Session(observer=lambda _: {},observation=observation,gripper_run=gripper_run)
@@ -325,6 +339,8 @@ class Tests(unittest.TestCase):
         s.enter = enter
         server = relay.http.server.ThreadingHTTPServer(('127.0.0.1', 0), relay.Web)
         server.session = s
+        server.vision=types.SimpleNamespace(state={'calibration':dict(
+            id='a'*20,name='probe',vision_offsets_deg=[0,1,2,3,4,0])})
         address = server.server_address
         origin = 'http://127.0.0.1:' + str(address[1])
         with patch.object(relay, 'ADDRESS', address), patch.object(relay, 'ORIGIN', origin):
@@ -344,6 +360,12 @@ class Tests(unittest.TestCase):
             try:
                 for path in ['/', '/program', '/jog', *relay.ASSETS]:
                     self.assertEqual(req(path)[0], 200, path)
+                self.assertIn(b'joint_calibration',req('/calibration')[1])
+                self.assertNotIn(b'joint_calibration',req('/jog')[1])
+                server.vision.state['calibration']={}
+                # An installed robot frame overrides the camera profile on this PC.
+                with patch.object(relay, 'ROBOT_FRAME', None):
+                    self.assertNotIn(b'joint_calibration',req('/calibration')[1])
                 self.assertEqual(req('/teach')[0],302)
                 self.assertEqual(relay.page('teach'),relay.page('jog'))
                 for retired in ('/model_jog.js','/point_target.js','/program_drag.js'):
@@ -367,8 +389,8 @@ class Tests(unittest.TestCase):
                 self.assertEqual(gripper_calls,[])
                 code,raw=req('/api/gripper','POST',{'generation':s.generation,'command':'open'})
                 self.assertEqual(code,200)
-                self.assertEqual(json.loads(raw),{'ok':True,'command':'open','output':254})
-                self.assertEqual(len(gripper_calls),1)
+                self.assertEqual(json.loads(raw),{'ok':True,'command':'open','output':255})
+                self.assertEqual(gripper_calls,[relay.GRIPPER_SSH['close']])
                 self.assertEqual(entered, [])
                 self.assertEqual(req('/api/session/enter', 'POST', {'generation': s.generation})[0], 200)
                 self.assertEqual(entered, [s.generation])

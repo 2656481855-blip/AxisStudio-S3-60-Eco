@@ -32,6 +32,10 @@ bool speed_jog_tick(const std::int32_t actual[6],const std::int32_t previous[6],
 // Latches software position holding. It is not a safety stop. A separate,
 // explicitly requested and RT-validated software reset is required to clear it.
 void speed_jog_stop_request();
+// RT only, before tick. Admission uses the preceding good sample only.
+bool speed_jog_idle_before_gap(std::uint64_t sample);
+void speed_jog_drop_idle_session();
+bool speed_jog_idle_unchanged(const std::int32_t actual[6],const std::int32_t previous[6]);
 enum class SpeedJogResetResult:int {
     Pending=0,Success=1,Busy=2,NotLocked=3,SessionActive=4,NotReady=5,
     StaleFeedback=6,Unstable=7,Following=8,Geometry=9,Expired=10,

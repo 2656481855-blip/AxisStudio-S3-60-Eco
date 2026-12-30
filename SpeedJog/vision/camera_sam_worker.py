@@ -26,7 +26,7 @@ PROJECT = Path(__file__).resolve().parents[2]
 MODEL_CONFIG = "configs/sam2.1/sam2.1_hiera_s.yaml"
 WEIGHTS = PROJECT / ".model-tools/checkpoints/sam2.1_hiera_small.pt"
 WIDTH, HEIGHT = 640, 480
-CLOUD_DISPLAY_MAX_POINTS = 60000
+CLOUD_DISPLAY_MAX_POINTS = 150000
 
 
 def load_realsense():
@@ -186,6 +186,7 @@ class Camera:
                             resolution=[WIDTH, HEIGHT], depth_units="m", aligned_to="color",
                             warmup_frames=complete_frames, automatic_color=automatic_color,
                             depth_scale_m_per_unit=scale,
+                            color_intrinsics=intrinsic_dict(color.profile.as_video_stream_profile().intrinsics),
                             intrinsics=intrinsic_dict(depth.profile.as_video_stream_profile().intrinsics))
                 with self.lock:
                     self.latest = (rgb, depth_m, meta)

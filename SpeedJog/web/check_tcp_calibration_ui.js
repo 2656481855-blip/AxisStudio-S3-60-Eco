@@ -39,6 +39,48 @@ function fixture(storage=new Map(),modelTcp,toolOptions={}){
     counts:()=>({flangeCalls,solveCalls}),setQ:v=>q=v};
 }
 (async()=>{
+  {
+    const storage=new Map(),applied=[];
+    const cal={id:'48bd7638c9cda4665d12',name:'联合测试',vision_offsets_deg:[0,2,-1,3,.5,0]};
+    const old=fixture(storage);
+    for(let i=1;i<=4;i++)await old.record(i);
+    await old.get('calculate').click();
+    const raw=old.saved().points;
+    const h=fixture(storage,null,{jointCalibration:cal,applyTool:t=>applied.push(t)});
+    assert(h.get('result').hidden,'legacy result cannot appear as calibrated');
+    let corrected;
+    h.setSolve(points=>{corrected=points;return {tcp_mm:[1,2,291],residuals_mm:[0,0,0,0],rms_mm:0,max_mm:0}});
+    await h.get('calculate').click();
+    assert.deepEqual([...corrected[0].p],[10,4,2]);
+    assert.deepEqual(h.saved().points,raw);
+    assert.equal(h.get('tool-save').disabled,false);
+    assert.equal(h.get('tool-save').textContent,'保存针尖 TCP');
+    const probe=fixture(new Map(storage),null,{jointCalibration:cal});
+    probe.get('tool-name').value='针尖';await probe.get('tool-save').click();
+    const probeTool=JSON.parse(probe.storage.get('axis.speedjog.s360eco.tools.v1')).tools[0];
+    assert.deepEqual(probeTool.result.tcp_mm,[1,2,291]);
+    assert.equal(probeTool.result.delta_mm,undefined);
+    h.get('delta-Z').value='291';h.api.refresh();
+    assert(h.get('tool-save').disabled);
+    h.get('delta-X').value='1';h.get('delta-Y').value='2';h.api.refresh();
+    assert.match(h.get('center').textContent,/582.000.*加倍/);
+    h.get('tool-name').value='中心测试';
+    for(const [key,value] of Object.entries({X:0,Y:1,Z:-32}))h.get('delta-'+key).value=String(value);
+    h.api.refresh();await h.get('tool-save').click();
+    const tool=JSON.parse(storage.get('axis.speedjog.s360eco.tools.v1')).tools[0];
+    assert.deepEqual(tool.result.probe_mm,[1,2,291]);
+    assert.deepEqual(tool.result.tcp_mm,[1,3,259]);
+    assert.deepEqual(h.saved().result.tcp_mm,[1,2,291]);
+    assert.equal(applied.length,0);
+    await h.get('tool-apply').click();
+    assert.equal(applied[0].calibration_id,cal.id);
+    assert.deepEqual([...applied[0].tcp_mm],[1,3,259]);
+    const loaded=fixture(storage,null,{jointCalibration:cal,activeTool:applied[0]});
+    assert.equal(loaded.get('tool-apply').textContent,'已应用');
+    const other=fixture(storage,null,{jointCalibration:{...cal,id:'changed'},activeTool:applied[0]});
+    assert.doesNotMatch(other.get('tool-current').textContent,/待匹配/);
+    console.log('PASS joint calibration reuses raw q, separates probe and measured centre, no auto apply');
+  }
   const h=fixture();
   assert(h.get('capture').disabled);assert(h.get('calculate').disabled);assert(h.get('export').disabled);
   assert.equal(h.counts().flangeCalls,0);assert.equal(h.storage.size,0,'initialization must not invent samples');
@@ -116,11 +158,26 @@ async function manualToolTests(){
   const a=fixture(storage,tcp,{applyTool});
   a.setConfirm(false);await a.get('tool-apply').click();assert.equal(actions.length,0);
   a.setConfirm(true);await a.get('tool-apply').click();
-  assert.deepEqual(actions[0],{id:tools()[0].id,name:'短指',tcp_mm:[-1.25,.4,250]});
+  assert.deepEqual(actions[0],{id:tools()[0].id,name:'短指',tcp_mm:[-1.25,.4,250],max_opening_mm:46});
   const b=fixture(storage,tcp,{applyTool,activeTool:actions[0]});
   assert(b.get('tool-apply').disabled&&b.get('tool-delete').disabled);
   b.get('tool-select').value='model-gripper';b.get('tool-select').onchange();
-  await b.get('tool-apply').click();assert.equal(actions[1],null);
+  b.get('opening').value='90';b.get('opening').oninput();assert(b.get('tool-apply').disabled);
+  b.get('opening-save').click();await b.get('tool-apply').click();
+  assert.deepEqual(actions[1],{id:'model-gripper',max_opening_mm:90});
+  const c=fixture(storage,tcp,{applyTool,activeOpening:90});
+  assert.equal(c.get('opening').value,'90');
+  c.get('tool-select').value=calibrated.id;c.get('tool-select').onchange();
+  for(const value of ['','-1','4.99','Infinity']){
+    c.get('opening').value=value;c.get('opening-save').click();assert.deepEqual(tools()[1],calibrated);
+  }
+  c.get('opening').value='82.5';c.get('opening').oninput();c.api.refresh();
+  c.get('opening-save').click();assert.deepEqual(tools()[1],{...calibrated,max_opening_mm:82.5});
+  await c.get('tool-apply').click();assert.equal(actions[2].max_opening_mm,82.5);
+  const d=fixture(storage,tcp,{applyTool,activeTool:actions[2]});
+  assert(d.get('tool-apply').disabled);
+  d.get('opening').value='60';d.get('opening-save').click();assert(!d.get('tool-apply').disabled);
+  assert.equal(tools()[0].max_opening_mm,46);
   console.log('PASS preset and manual TCP: prefill, validation, persistence, confirmed update, calibration retained');
 }
 

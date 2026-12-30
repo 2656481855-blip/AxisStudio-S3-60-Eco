@@ -7,7 +7,7 @@ import yaml
 import hashlib,json
 DIR=Path(__file__).resolve().parent/'config'
 NAMES=['Joint'+str(i) for i in range(1,7)]
-LIMITS=np.array([2.5,2.5,2.,2.5,2.5,2.5])
+LIMITS=np.array([2000.,2000.,2000.,2000.,2000.,2000.])  # int32-microrad headroom; not an angle stop
 TCP=np.array([.0282,.00834,.25627])
 def require(ok,reason):
     if not ok:raise ValueError(reason)

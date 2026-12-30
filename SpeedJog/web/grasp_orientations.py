@@ -2,11 +2,23 @@
 import math
 
 
-def orientations(raw):
+def orientations(raw, *, vertical=False, center=None):
     """Original TCP first, then radial approaches retaining the projected jaw heading."""
     original = [list(row[:3]) for row in raw[:3]]
+    if vertical:
+        # Keep the jaw heading in base XY. If the jaw is vertical, use
+        # the orthogonal tool X direction to resolve the heading instead.
+        hx, hy = raw[0][1], raw[1][1]
+        if math.hypot(hx, hy) < 1e-8:
+            hx, hy = raw[1][0], -raw[0][0]
+        length = math.hypot(hx, hy)
+        if length < 1e-8:
+            raise ValueError('无法确定竖直抓取的夹爪朝向')
+        hx, hy = hx/length, hy/length
+        yield 0, [[-hy, hx, 0.], [hx, hy, 0.], [0., 0., -1.]]
+        return
     yield math.degrees(math.acos(max(-1., min(1., -raw[2][2])))), original
-    x, y = raw[0][3], raw[1][3]
+    x, y = (raw[0][3], raw[1][3]) if center is None else center[:2]
     radius = math.hypot(x, y)
     rx, ry = (x/radius, y/radius) if radius > 1e-6 else (0., 1.)
     hx, hy = raw[0][1], raw[1][1]
@@ -30,11 +42,16 @@ def matches(actual, rotation, flip=0):
                for i in range(3) for j in range(3))
 
 
-def verify_pose(raw, actual, flip):
+def verify_pose(raw, actual, flip, *, vertical=False, center=None):
     if not actual or flip not in (0, 180) or not any(
-            matches(actual, rotation, flip) for _, rotation in orientations(raw)):
+            matches(actual, rotation, flip) for _, rotation in orientations(raw, vertical=vertical, center=center)):
         raise ValueError('规划姿态与所选抓姿的搜索结果不符')
-    delta = [actual[i][3]-raw[i][3] for i in range(3)]
-    if not all(math.isfinite(d) for d in delta) or any(
-            abs(sum(delta[i]*actual[i][j] for i in range(3))) > 1e-6 for j in (0, 1)):
+    delta = [actual[i][3]-(raw[i][3] if center is None else center[i]) for i in range(3)]
+    # Check the distance to the approach line directly. Network predictions
+    # can have slightly non-orthogonal lateral axes after inference.
+    axis = [actual[i][2] for i in range(3)]
+    length = math.hypot(*axis)
+    cross = [delta[i]*axis[j]-delta[j]*axis[i] for i,j in ((1,2),(2,0),(0,1))]
+    if (not all(map(math.isfinite, delta+axis)) or length < 1e-8 or
+            math.hypot(*cross) > 1e-6*length):
         raise ValueError('深度调整偏离了最终夹爪 Z 轴，请重新规划')

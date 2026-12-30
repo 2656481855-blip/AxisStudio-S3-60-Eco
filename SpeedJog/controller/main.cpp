@@ -398,11 +398,13 @@ void print_current_pos(Encoder_Param encoder_param)
 }
 /*****************************************************************************/
 
+static bool domain_read_ok=false;
 void check_domain1_state(void)
 {
     ec_domain_state_t ds;
 
-    if(ecrt_domain_state(domain1, &ds)!=0) ds={};
+    domain_read_ok=ecrt_domain_state(domain1, &ds)==0;
+    if(!domain_read_ok) ds={};
 
     domain1_state = ds;
 }
@@ -504,11 +506,32 @@ void cyclic_task(const startup::Snapshot &initial)
         #endif
 
         // receive process data
-        const bool received = ecrt_master_receive(master)==0 && ecrt_domain_process(domain1)==0;
+        bool received = ecrt_master_receive(master)==0 && ecrt_domain_process(domain1)==0;
         const uint64_t sampled_us = axis_clock_us();
 
         // check process data state (optional)
         check_domain1_state();
+        // ec_generic may still have the outstanding frame in the NIC RX path.
+        // Poll only that same datagram once, before reading ANY input PDO.
+        // No queue/send here. Preserve the original sample clock for deadlines.
+        const uint64_t wake_us=TIMESPEC2NS(wakeupTime)/1000;
+        if(received&&time_ok&&domain_read_ok&&domain1_state.wc_state==EC_WC_ZERO&&
+           domain1_state.working_counter==0&&startup_seq.confirmed()&&!startup_seq.holding_idle()&&
+           !speed_power_active()&&sampled_us>=wake_us&&sampled_us-wake_us<=200){
+            const auto until=sampled_us+60;
+            const timespec rx_deadline{time_t(until/1000000),long(until%1000000)*1000};
+            received=clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&rx_deadline,nullptr)==0;
+            const auto rx_start=axis_clock_us();
+            received=received&&rx_start>=until&&rx_start-sampled_us<=150&&
+                ecrt_master_receive(master)==0&&ecrt_domain_process(domain1)==0;
+            if(received){
+                check_domain1_state();
+                const auto rx_end=axis_clock_us();
+                received=domain_read_ok&&rx_end>=rx_start&&rx_end-sampled_us<=180;
+                if(received&&domain1_state.wc_state==EC_WC_COMPLETE&&domain1_state.working_counter==24)
+                    speed_late_frame();
+            }
+        }
         signed int actualInc[6];
         // 依次将六个位置实际值写入过程数据domain1_pd中
         for (unsigned int i = 0; i < 6; i++)
@@ -614,7 +637,20 @@ void cyclic_task(const startup::Snapshot &initial)
         const bool complete=complete_flags==0;
         if(speed_power_active())NeedPowerOn=false;
         if(startup_seq.confirmed()&&!speed_power_active()){
-            startup_seq.observe_running(sampled_us,axis_clock_us(),complete,drive_states,displays,complete_flags);
+            const bool held=startup_seq.holding_idle();
+            bool idle_verified=false;
+            if(held||complete_flags==4){
+                idle_verified=teach_parameters_ready.load(std::memory_order_acquire);
+                for(int j=0;j<6;++j)idle_verified=idle_verified&&modes[j]==8;
+                if(held)idle_verified=idle_verified&&complete&&speed_jog_idle_unchanged(actualInc,previous);
+                else idle_verified=idle_verified&&domain_read_ok&&domain1_state.working_counter<24&&
+                    speed_jog_idle_before_gap(sampled_us);
+            }
+            startup_seq.observe_running(sampled_us,axis_clock_us(),complete,drive_states,displays,complete_flags,idle_verified);
+            if(!held&&startup_seq.holding_idle()){
+                speed_jog_drop_idle_session();
+                speed_idle_gap(sampled_us,domain1_state.working_counter);
+            }
             if(!startup_seq.confirmed()){
                 PowerStatus=false;speed_jog_stop_request();
                 speed_startup_feedback(startup_seq.feedback_diagnostic());
@@ -665,7 +701,8 @@ void cyclic_task(const startup::Snapshot &initial)
                 speed_startup_progress(sequence.phase(),sequence.issue());
             }};
         if(speed_jog_tick(actualInc,previous,drive_states,modes,displays,complete,
-                          startup_seq.confirmed() && !speed_power_active() && teach_parameters_ready.load(std::memory_order_acquire),sampled_us,teaching_targets,&recovery)){
+                          startup_seq.confirmed() && !speed_power_active() && teach_parameters_ready.load(std::memory_order_acquire)
+                          && !startup_seq.holding_idle(),sampled_us,teaching_targets,&recovery)){
             const uint64_t before_write=axis_clock_us();
             if(before_write>=sampled_us && before_write-sampled_us<=3000){
                 for(int j=0;j<6;++j)EC_WRITE_S32(domain1_pd+offset.target_position[j],teaching_targets[j]);

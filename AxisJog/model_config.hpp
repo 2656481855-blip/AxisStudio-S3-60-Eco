@@ -2,7 +2,9 @@
 #pragma once
 namespace spec {
 constexpr double home[6]={1.5980845496498279,0.93060955716337657,-0.29199358385865132,-0.66008352310425544,1.5227997723650526,1.4721852240572169};
-constexpr double limits[6]={2.5,2.5,2,2.5,2.5,2.5};
+// Joints have no software angle stop. 2000 rad is only int32-microradian and
+// encoder-count representability headroom (about +/-114591 deg), not a limit.
+constexpr double limits[6]={2000,2000,2000,2000,2000,2000};
 constexpr double zero_deg[6]={28.315887,-39.305649000000003,3.2677459999999998,-88.783264000000003,47.800826999999998,-129.713516};
 constexpr double signs[6]={-1,-1,1,1,1,-1};
 struct Joint {int parent,axis; double t[3],r[9];};

@@ -7,6 +7,8 @@ const startup::Outputs *speed_expected_io();
 void speed_startup_progress(startup::Phase phase,startup::Issue issue);
 // RT only: publish the first runtime feedback failure to the non-RT writer.
 void speed_startup_feedback(const startup::FeedbackDiagnostic &sample);
+void speed_idle_gap(std::uint64_t sample,unsigned wc);
+void speed_late_frame();
 class StartupEndpoints {
     struct Bound {const char *path=nullptr; std::uint64_t device=0,inode=0;};
     Bound owned[4]{};

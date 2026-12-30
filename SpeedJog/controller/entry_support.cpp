@@ -28,6 +28,13 @@ static startup::Outputs expected_io{};
 static bool check_io=false;
 const startup::Outputs *speed_expected_io(){return check_io?&expected_io:nullptr;}
 static std::atomic<unsigned> startup_progress{0};
+static std::atomic<std::uint64_t> idle_gap_us{0};
+static std::atomic<unsigned> idle_gap_wc{0},idle_gap_count{0};
+static std::atomic<unsigned> late_frames{0};
+void speed_late_frame(){late_frames.fetch_add(1);}
+void speed_idle_gap(std::uint64_t sample,unsigned wc){
+    idle_gap_wc.store(wc);idle_gap_us.store(sample);idle_gap_count.fetch_add(1);
+}
 static std::atomic<std::uint64_t> feedback_sequence{0},feedback_us{0},feedback_age{0},feedback_period{0};
 static std::atomic<std::uint32_t> feedback_complete_flags{0};
 void speed_startup_feedback(const startup::FeedbackDiagnostic &sample){
@@ -74,6 +81,7 @@ static int write_fault_json(FILE *f,const SpeedJogStatus &s){
 void speed_status_writer(){
     uint64_t logged_fault=0,saved_fault=0;
     uint64_t logged_feedback=0;
+    unsigned logged_gaps=0,logged_late=0;
     startup::FeedbackDiagnostic feedback{};
     unsigned previous=~0u;
     for(;;){
@@ -84,6 +92,17 @@ void speed_status_writer(){
         const bool startup_recoverable=startup_phase==unsigned(startup::Phase::Blocked)&&
             startup_issue==unsigned(startup::Issue::Feedback)&&startup_failed_from==unsigned(startup::Phase::Confirmed);
         read_startup_feedback(feedback);
+        const auto late=late_frames.load();
+        if(late!=logged_late){
+            std::fprintf(stderr,"Same-cycle RX recovered: count=%u wc=24/24.\n",late);
+            logged_late=late;
+        }
+        const auto gaps=idle_gap_count.load();
+        if(gaps!=logged_gaps){
+            std::fprintf(stderr,"Idle WKC hold: count=%u t=%llu wc=%u/24; motion session revoked.\n",
+                         gaps,(unsigned long long)idle_gap_us.load(),idle_gap_wc.load());
+            logged_gaps=gaps;
+        }
         if(feedback.observed_us&&feedback.observed_us!=logged_feedback){
             std::fprintf(stderr,"Runtime feedback interrupted: t=%llu age_us=%llu period_us=%llu complete_flags=0x%x; explicit software reset requires fresh stable CSP feedback.\n",
                 (unsigned long long)feedback.observed_us,(unsigned long long)feedback.age_us,

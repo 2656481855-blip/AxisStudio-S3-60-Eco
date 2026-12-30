@@ -23,6 +23,11 @@ bool fault_stuck=false,fault_late=false,failed_once=false,late_injected=false;
 bool runtime_drop=false,retained_drop=false,dropped=false;
 bool quickstop=false,stale_feedback=false,stale_now=false;
 unsigned clock_reads=0,stale_frames=0;
+int gap_case=0;
+uint64_t gap_at=0;
+unsigned held_ticks=0;
+unsigned rx_waits=0,extra_rx=0;
+bool awaiting_rx=false;
 bool expect_failure=false;
 
 void check_edges(unsigned j,uint16_t word){
@@ -80,12 +85,24 @@ void accept(unsigned j,uint16_t word){
 extern "C" {
 int __wrap_mlockall(int){return 0;}
 int __wrap_sched_setscheduler(pid_t,int,const struct sched_param*){return 0;}
-int __wrap_clock_nanosleep(clockid_t,int,const timespec *,timespec *){
-    fake::now+=fake::stale_now?5000:1000;
+int __wrap_clock_nanosleep(clockid_t,int,const timespec *deadline,timespec *){
+    if(fake::awaiting_rx){
+        assert(TIMESPEC2NS(*deadline)/1000==fake::now+60);
+        fake::awaiting_rx=false;++fake::rx_waits;
+        return 0;
+    }
+    // Start the simulated monotonic clock at the scheduled first wakeup.
+    // Master activation precedes that wakeup by a variable setup time.
+    if(!fake::sends)fake::now=TIMESPEC2NS(*deadline)/1000+5;
+    else fake::now+=fake::stale_now?5000:1000;
+#ifdef SPEED_JOG_TESTING
+    speed_jog_test_set_monotonic_us(fake::now);
+#endif
     fake::clock_reads=0;fake::stale_now=false;return 0;
 }
 uint64_t __wrap_axis_clock_us(){
     ++fake::clock_reads;
+    if(fake::rx_waits&&fake::now==fake::gap_at)return fake::now+(fake::gap_case==7?220:60);
     return fake::now+(fake::stale_now&&fake::clock_reads>1?4000:0);
 }
 ec_master_t *ecrt_open_master(unsigned int n){assert(!n);return &fake::site;}
@@ -130,6 +147,7 @@ size_t ecrt_domain_size(const ec_domain_t*){return 121;}
 int ecrt_master_application_time(ec_master_t*,uint64_t){return 0;}
 int ecrt_master_receive(ec_master_t*){
     using namespace fake;
+    if(rx_waits&&now==gap_at){assert(++extra_rx==1);if(gap_case==8)return -1;}
     // Feed only states reached by a previously successful send, never infer
     // success merely from a control word currently in the output buffer.
     if(fault_late&&!late_injected&&applied[0]==6){
@@ -153,6 +171,19 @@ int ecrt_master_receive(ec_master_t*){
 }
 int ecrt_domain_process(ec_domain_t*){return 0;}
 int ecrt_domain_state(const ec_domain_t*,ec_domain_state_t *s){
+    using namespace fake;
+    if(gap_case&&success_at&&now-success_at>=150000){
+        if(!gap_at)gap_at=now;
+        if(now==gap_at||(gap_case==2&&now-gap_at==1000)||(gap_case==4&&now-gap_at==300000)){
+            if(gap_case==3)return -1;
+            if(gap_case>=5&&!extra_rx){
+                awaiting_rx=true;s->working_counter=0;s->wc_state=EC_WC_ZERO;return 0;
+            }
+            if(gap_case>=5&&gap_case!=6){s->working_counter=24;s->wc_state=EC_WC_COMPLETE;return 0;}
+            if(gap_case==6){s->working_counter=0;s->wc_state=EC_WC_ZERO;return 0;}
+            s->working_counter=21;s->wc_state=EC_WC_INCOMPLETE;return 0;
+        }
+    }
     s->working_counter=24;s->wc_state=EC_WC_COMPLETE;return 0;
 }
 int ecrt_master_state(const ec_master_t*,ec_master_state_t *s){
@@ -182,15 +213,21 @@ int ecrt_master_send(ec_master_t*){
     assert(speed_jog_read_status(&s)&&!s.session);
     if(!all_enabled_since||now-all_enabled_since<20000)
         assert(!s.ready&&!PowerStatus);
-    if(PowerStatus){
-        assert((!expect_failure||runtime_drop||retained_drop)&&!dropped&&s.ready&&!s.locked&&!NeedPowerOn);
+    if(PowerStatus&&gap_at&&now-gap_at<101000&&gap_case!=5){
+        ++held_ticks;
+        assert(!s.initialized&&!s.ready&&!s.locked&&!NeedPowerOn);
+        assert(s.communication_ready==(now!=gap_at));
+        assert(!speed_jog_gripper_permitted(now));
+        for(auto word:words)assert(word==15);
+    }else if(PowerStatus){
+        assert((!expect_failure||runtime_drop||retained_drop||gap_case)&&!dropped&&s.ready&&!s.locked&&!NeedPowerOn);
         for(unsigned j=0;j<6;++j){
             assert(words[j]==15);
             assert(retained[j]?commands[j].size()==1:
                    reset_edges[j]==1&&enable_edges[j]==1);
         }
         if(!success_at)success_at=now;
-        if(!runtime_drop&&!retained_drop&&!finished_at)finished_at=now;
+        if(!runtime_drop&&!retained_drop&&!finished_at&&(!gap_case||(!expect_failure&&gap_at)))finished_at=now;
     }else if(!NeedPowerOn){
         assert(expect_failure&&s.locked&&!s.ready);
         if(!finished_at)finished_at=now;
@@ -217,6 +254,12 @@ int ecrt_master_send(ec_master_t*){
             for(unsigned j=0;j<6;++j)assert(reset_edges[j]==1&&enable_edges[j]==1&&words[j]==0);
         }
         if(stale_feedback)assert(stale_frames==1);
+        if(gap_case){
+            assert(gap_at&&held_ticks==(gap_case==2?1u:gap_case==1||gap_case==4||gap_case==6?101u:0u));
+            assert(rx_waits==(gap_case>=5?1u:0u)&&extra_rx==(gap_case>=5&&gap_case!=7?1u:0u));
+            assert(!expect_failure?(s.ready&&!s.locked):(!s.ready&&s.locked));
+            for(unsigned j=0;j<6;++j)assert(reset_edges[j]==1&&enable_edges[j]==1);
+        }
         throw End{};
     }
     if(send_failure&&!failed_once&&words[0]==15){
@@ -255,6 +298,9 @@ int main(int argc,char **argv){
     runtime_drop=name=="runtime-drop"||quickstop||stale_feedback;
     retained_drop=name=="retained-drop";
     expect_failure=partial||send_failure||fault_stuck||fault_late||runtime_drop||retained_drop;
+    gap_case=name=="idle-wkc"?1:name=="burst-wkc"?2:name=="domain-failure"?3:name=="repeat-wkc"?4:0;
+    if(!gap_case)gap_case=name=="late-rx"?5:name=="missing-rx"?6:name=="slow-rx"?7:name=="failed-rx"?8:0;
+    if(gap_case>1&&gap_case!=5&&gap_case!=6)expect_failure=true;
     for(unsigned j=0;j<6;++j){
         drive[j]=site.states[j];applied[j]=site.controls[j];retained[j]=enabled(drive[j]);
     }
@@ -264,7 +310,7 @@ int main(int argc,char **argv){
         assert((owner||changed||wrong_offsets)&&reserved==1);
     }catch(const End&){
         assert(name=="ok"||name=="retained"||name=="partial-retained"||
-               name=="fault"||expect_failure);
+               name=="fault"||gap_case||expect_failure);
         assert(activated==1&&reserved==1);
     }
     unsigned resets=0,enables=0;

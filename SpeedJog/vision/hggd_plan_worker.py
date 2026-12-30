@@ -28,6 +28,8 @@ WEB_DIR = str(Path(__file__).resolve().parents[1]/'web')
 if WEB_DIR not in sys.path:
     sys.path.insert(0, WEB_DIR)
 from grasp_orientations import orientations
+from hggd_trajectory import VIEW_JOINT_LIMIT, ViewJointLimit, check_view_motion
+from multiview import vision_bias
 
 
 SOURCE_COMMIT = "d746a4e7121e07c4361901240543d968248813e6"
@@ -39,6 +41,57 @@ BIG_ARM_WEIGHTS = (3.0, 2.5, 2.0, 1.0, 1.0, 2.5)
 
 def weighted_motion(q, start):
     return sum(abs(q[j]-start[j])*BIG_ARM_WEIGHTS[j] for j in range(6))
+
+
+def route_score(joint_cost, tcp_m, wrist_rad, fit):
+    """Soft costs only. Retain the reference joint weights and favour useful insertion."""
+    reference = fit.get('fitted_insertion_mm')
+    depth_error = (fit['insertion_mm']/reference - 1.) if reference and reference > 0 else 0.
+    # 100 mm of TCP travel costs 0.4, 90 degrees of peak wrist excursion ~0.39.
+    # A 50% deviation from the fitted insertion costs 0.5.
+    terms = dict(joints=float(joint_cost), tcp=4.*float(tcp_m), wrist=.25*float(wrist_rad),
+                 depth=2.*depth_error**2)
+    return sum(terms.values()), terms
+
+def _rank_observations(options, previous, target, start, pair=False):
+    """Rank by the smallest angle between target rays, independent of roll."""
+    def ray(camera):
+        v = np.asarray(camera)[:3, 3] - target
+        return v / np.linalg.norm(v)
+
+    def gap(a, b):
+        return math.degrees(math.atan2(np.linalg.norm(np.cross(a,b)), a @ b))
+
+    seen = [ray(p) for p in previous.values()]
+    rays = [ray(o['camera']) for o in options]
+    separation = [min(gap(r, s) for s in seen) for r in rays]
+    for o, value in zip(options, separation):
+        o['gap'] = value
+
+    # Do not favour winding an already extended wrist or base still farther
+    # out just to gain another degree of parallax. This is a preference only.
+    initial = max(math.pi, max(map(abs, start)))
+    extra = [max(0., max(map(abs, o['q'])) - initial - 1e-4) for o in options]
+    def key(i):
+        travel = weighted_motion(options[i]['q'], start)
+        if not pair or len(options) == 1:
+            return (extra[i], -round(separation[i]), travel)
+        choices = []
+        for j in range(len(options)):
+            if i == j or _distance_q(options[i]['q'], options[j]['q']) > VIEW_JOINT_LIMIT + 1e-12:
+                continue
+            between = gap(rays[i], rays[j])
+            spacing = min(separation[i], separation[j], between)
+            cost = travel + weighted_motion(options[j]['q'], options[i]['q']) + weighted_motion(start, options[j]['q'])
+            choices.append((max(extra[i], extra[j]), -round(spacing), -round(between), cost, travel))
+        # Prefer a pair the arm can actually switch between. A single
+        # feasible pose can still be used and the next leg solved afresh.
+        return min(choices, default=(math.inf, -round(separation[i]), 0, travel, travel))
+    return [options[i] for i in sorted(range(len(options)), key=key)]
+
+
+def _distance_q(a, b):
+    return max(abs(float(x)-float(y)) for x, y in zip(a, b))
 
 
 def six(value, name="q_rad"):
@@ -104,29 +157,61 @@ class Planner:
     def __init__(self, backend, config, core):
         self.backend, self.cfg, self.core = backend, copy.deepcopy(config), core
         self.robot_model = core.RobotModel()
+        self.set_offsets(None)
         self.tcp, _ = core.calibration_transforms(config)
         self.tcp_flange = np.linalg.inv(self.tcp)
+        self.tip_delta = grasp_depth.finger_offset(config['calibration']['tcp_link6_to_link_e'].get('xyz_m'))
         from controller_collision_model import model_description
         _, _, controller_model = model_description()
         self.boxes = controller_model.boxes
         self.bounds = [(-float(limit)+.003+1e-9, float(limit)-.003-1e-9)
                        for limit in controller_model.limits]
 
+    def set_offsets(self, offsets):
+        self.bias = vision_bias(offsets)
+        self.corrected = bool(self.bias.any())
+
+    def model_q(self, measured):
+        return (np.asarray(measured) + self.bias).tolist() if self.corrected else measured
+
+    def measured_q(self, model):
+        return (np.asarray(model) - self.bias).tolist() if self.corrected else model
+
+    def tcp_fk(self, measured):
+        return self.robot_model.fk(self.model_q(measured), "base_link", "link6") @ self.tcp
+
+    def _validate_native(self, nodes):
+        if isinstance(self.backend, RosBackend):
+            return self.backend.validate_native(nodes, offsets_deg=np.rad2deg(self.bias).tolist(),
+                                                tool_m=self.tcp[:3,3].tolist())
+        return self.backend.validate_native(nodes)
+
+    def solve_ik(self, measured, pose):
+        solution = self.backend.solve_ik(self.model_q(measured), pose)
+        return None if solution is None else self.measured_q(solution)
+
+    def _measured_stage(self, result):
+        # A constant joint translation changes positions only. Never shift
+        # derivatives, native validation nodes, measured starts or J6 travel.
+        if not self.corrected or not result.get('ok'):
+            return result
+        points = [dict(p, q=self.measured_q(p['q'])) for p in result['raw_points']]
+        return dict(result, raw_points=points, end_q=self.measured_q(result['end_q']))
+
+    def joint_stage(self, stage, start, end):
+        return self._measured_stage(self.backend.plan_joint(stage, self.model_q(start), self.model_q(end)))
+
     def _surface(self, position, rotation):
-        # The old plane belongs to a finite worktop. Include the open fingers
-        # when deciding if a tilted tool still overhangs that worktop.
-        reach = np.abs(rotation[:2, :2]) @ grasp_depth.TIP_HALF
-        return max((float(center[2]+half[2]) for center, half in self.boxes
-                    if np.all(np.abs(position[:2]-center[:2]) <= half[:2]+reach)),
-                   default=None)
+        return grasp_depth.model_surface(self.boxes, position, rotation)
 
     def _surface_error(self, tcp, profile):
         table = self._surface(tcp[:3, 3], tcp[:3, :3])
+        local = grasp_depth.in_observation(profile,tcp[:3,3])
         if table is not None:
             drop = np.abs(tcp[2,:2]) @ grasp_depth.TIP_HALF
-            if tcp[2,3]-drop < table+.005:
-                return '指尖与工作台或底座间隙不足'
-        if grasp_depth.near_table(profile, tcp, table):
+            if tcp[2,3]-drop < table+.005+(profile['noise'] if local else 0):
+                return '指尖与模型工作台或底座间隙不足'
+        if grasp_depth.near_table(profile, tcp, self.tip_delta):
             return '指尖与实测支撑面间隙不足'
         return None
 
@@ -173,14 +258,14 @@ class Planner:
             if key in tried:
                 continue
             tried.add(key)
-            raw = self.backend.solve_ik(seed, pose)
+            raw = self.solve_ik(seed, pose)
             if raw is None:
                 continue
             q = self._nearest_periodic(raw, anchor)
             if q is None:
                 continue
             if not np.allclose(raw, q, atol=1e-9, rtol=0):
-                if not self.backend.state_valid(q)["valid"]:
+                if not self.backend.state_valid(self.model_q(q))["valid"]:
                     continue
             near = next((key for key, other in solutions.items()
                          if max(abs(a-b) for a, b in zip(q, other)) < .005), None)
@@ -202,13 +287,15 @@ class Planner:
         return dict(ok=False, message=message, stages=stages or [], segments=[], plan_only=True,
                     source_commit=SOURCE_COMMIT)
 
-    def plan(self, q_rad, candidates, return_q=None, *, fixed_pose=False):
+    def plan(self, q_rad, candidates, return_q=None, *, fixed_pose=False, vertical=False):
         q0 = six(q_rad)
+        if type(vertical) is not bool or (fixed_pose and vertical):
+            raise ValueError("竖直抓取参数无效或与固定姿态冲突")
         photo = six(return_q if return_q is not None else q0, "拍照位")
         if not isinstance(candidates, list) or not candidates:
             return self._failed("无有效抓姿候选")
-        self.backend.prepare_scene(self.cfg, self.core)
-        choices = []
+        prepared = False
+        choices, conflicts = [], []
         attempts = dict(pregrasp_ik_failed=0, pregrasp_wrist_rejected=0,
                         grasp_ik_failed=0, grasp_wrist_rejected=0, branch_jump_rejected=0)
         if hasattr(self.backend, "ik_failures"):
@@ -220,98 +307,117 @@ class Planner:
             if (pos.shape != (3,) or pre.shape != (3,) or matrix.shape != (4, 4) or
                     not all(np.isfinite(x).all() for x in (pos, pre, matrix))):
                 raise ValueError("候选TCP必须含有限米制xyz_m和4×4 matrix")
-            axes = list(orientations(matrix.tolist()))
+            center, _ = grasp_depth.contact(candidate)
+            axes = list(orientations(matrix.tolist(), vertical=vertical, center=center))
             if fixed_pose:
                 axes = axes[:1]
             backoff = float(np.linalg.norm(pre-pos))
+            if vertical and not (0 < backoff < math.inf):
+                raise ValueError("竖直抓取需要正的接近距离")
             max_tilt = self.cfg.get('gripper_z_efg_c50', {}).get('max_tilt_from_down_deg', 55.)
-            depths = []
-            for tilt, basis in axes:
-                if depths and tilt > max_tilt:
+            alternatives = []
+            for direction_index, (tilt, basis) in enumerate(axes):
+                if direction_index and tilt > max_tilt:
                     continue
                 rotation = np.array(basis, dtype=float)
-                table = self._surface(pos, rotation)
-                options = list(grasp_depth.options(candidate, rotation, table))
-                depths.append((tilt, rotation, options))
-            # Compare all directions at the fitted depth before considering
-            # backup depths. Otherwise shorter travel can reward missing the object.
-            for depth_index in range(max(len(d[2]) for d in depths)):
-                alternatives = []
-                for tilt, rotation, options in depths:
-                    if depth_index >= len(options):
-                        continue
-                    pos, fit = options[depth_index]
-                    pre = pos-rotation[:, 2]*backoff
-                    limit = math.radians(float(self.cfg["safety"].get("max_j6_delta_deg", 100.)))
-                    variants = []
-                    for flip in ((0,) if fixed_pose else (0, 180)):
-                        rotated = rotation @ np.diag([-1., -1., 1.]) if flip else rotation
+                limit = math.radians(float(self.cfg["safety"].get("max_j6_delta_deg", 100.)))
+                variants = []
+                for flip in ((0,) if fixed_pose else (0, 180)):
+                    rotated = rotation @ np.diag([-1., -1., 1.]) if flip else rotation
+                    # Off-axis TCP compensation rotates with the wrist. Recompute
+                    # the observed fingertip gap separately for both symmetries.
+                    for pos, fit, conflict in grasp_depth.target_options(candidate, rotated, self.boxes, self.tip_delta):
+                        if conflict:
+                            conflicts.append((tilt, conflict))
+                            continue
+                        if not prepared:
+                            self.backend.prepare_scene(self.cfg, self.core)
+                            prepared = True
+                        pre = pos-rotated[:, 2]*backoff
                         pre_flange = self._flange(rotated, pre)
                         tried = set()
                         solutions = self._solutions(self._seeds(q0), pre_flange, q0, tried=tried)
                         variants.append(dict(flip=flip, rotation=rotated, pose=pre_flange,
-                                             solutions=solutions, tried=tried))
-                    # Even an over-limit +160-degree solution supplies a -20-degree
-                    # seed for the equivalent TCP orientation. Do this BEFORE filtering.
-                    initial_solutions = [q for v in variants for q in v["solutions"]]
-                    for variant in variants:
-                        variant["solutions"] = self._solutions(
-                            self._seeds(q0, initial_solutions), variant["pose"], q0,
-                            variant["solutions"], variant["tried"])
-                        flip, rotated = variant["flip"], variant["rotation"]
-                        if not variant["solutions"]:
-                            attempts["pregrasp_ik_failed"] += 1
-                            continue
-                        grasp_flange = self._flange(rotated, pos)
-                        for q_pre in variant["solutions"]:
-                            if abs(q_pre[5]-q0[5]) > limit:
-                                attempts["pregrasp_wrist_rejected"] += 1
-                                continue
-                            grasp_solutions = self._solutions(self._seeds(q_pre), grasp_flange, q_pre)
-                            if not grasp_solutions:
-                                attempts["grasp_ik_failed"] += 1
-                            for q_grasp in grasp_solutions:
-                                if abs(q_grasp[5]-q0[5]) > limit:
-                                    attempts["grasp_wrist_rejected"] += 1
-                                    continue
-                                if max(abs(q_grasp[j]-q_pre[j]) for j in range(6)) > .85:
-                                    attempts["branch_jump_rejected"] += 1
-                                    continue
-                                cost = weighted_motion(q_pre, q0)
-                                alternatives.append((cost, (dict(candidate, depth_fit=fit), index+1, tilt, flip, q_pre, grasp_flange, rotated, pos, pre)))
-                                break
-                best = None
-                for _, choice in sorted(alternatives, key=lambda item: item[0]):
-                    result = self._plan_choice(q0, choice, photo,
-                                               best['motion_cost'] if best else math.inf)
-                    if result is None:  # Full trajectory costs more than a verified one.
+                                             solutions=solutions, tried=tried,pos=pos,pre=pre,fit=fit))
+                # Even an over-limit +160-degree solution supplies a -20-degree
+                # seed for the equivalent TCP orientation. Do this BEFORE filtering.
+                initial_solutions = [q for v in variants for q in v["solutions"]]
+                for variant in variants:
+                    variant["solutions"] = self._solutions(
+                        self._seeds(q0, initial_solutions), variant["pose"], q0,
+                        variant["solutions"], variant["tried"])
+                    flip, rotated = variant["flip"], variant["rotation"]
+                    pos, pre, fit = variant['pos'], variant['pre'], variant['fit']
+                    if not variant["solutions"]:
+                        attempts["pregrasp_ik_failed"] += 1
                         continue
-                    if result['ok']:
-                        best = result
-                    else:
-                        choices.append(result)
-                if best:
-                    return best
+                    grasp_flange = self._flange(rotated, pos)
+                    for q_pre in variant["solutions"]:
+                        if abs(q_pre[5]-q0[5]) > limit:
+                            attempts["pregrasp_wrist_rejected"] += 1
+                            continue
+                        grasp_solutions = self._solutions(self._seeds(q_pre), grasp_flange, q_pre)
+                        if not grasp_solutions:
+                            attempts["grasp_ik_failed"] += 1
+                        for q_grasp in grasp_solutions:
+                            if abs(q_grasp[5]-q0[5]) > limit:
+                                attempts["grasp_wrist_rejected"] += 1
+                                continue
+                            if max(abs(q_grasp[j]-q_pre[j]) for j in range(6)) > .85:
+                                attempts["branch_jump_rejected"] += 1
+                                continue
+                            cost = weighted_motion(q_pre, q0)
+                            choice = (dict(candidate, depth_fit=fit), index+1, tilt, flip,
+                                      q_pre, grasp_flange, rotated, pos, pre)
+                            alternatives.append((cost, choice))
+                            break
+            best = None
+            for _, choice in sorted(alternatives, key=lambda item: item[0]):
+                result = self._plan_choice(q0, choice, photo,
+                                           best['route_score'] if best else math.inf)
+                if result is None:  # Full trajectory costs more than a verified one.
+                    continue
+                if result['ok']:
+                    best = result
+                else:
+                    choices.append(result)
+            if best:
+                best['vertical'] = vertical
+                return best
+        if conflicts and not prepared:
+            # Report a deterministic contact failure before IK or motion ranking.
+            return self._failed(min(conflicts, key=lambda row: row[0])[1])
         if choices:
             result = choices[-1]
             result['message'] = '可达抓姿未形成可上传的完整路径：'+result['message']
             result['path_failures'] = [c['message'] for c in choices[:-1]]
         else:
-            result = self._failed("候选的等效抓姿搜索未找到同时满足逆解、J6转角和接近连续性的解")
+            labels = dict(pregrasp_ik_failed='接近点无有效逆解',
+                          pregrasp_wrist_rejected='接近点 J6 超范围',
+                          grasp_ik_failed='抓取点无有效逆解',
+                          grasp_wrist_rejected='抓取点 J6 超范围',
+                          branch_jump_rejected='接近段关节跳变')
+            details = [f'{labels[k]} {n} 次' for k,n in attempts.items() if n]
+            if conflicts:
+                details.append(f'指尖间隙不足 {len(conflicts)} 个方向')
+            result = self._failed('未找到连续抓取路径。'+'，'.join(details)+'。请尝试其他候选。')
+        if vertical:
+            result['message'] = '竖直抓取不可达，未切换为斜抓。'+result['message']
         if fixed_pose:
             result['message'] = ('所选抓姿保持原方向，仅沿工具 Z 轴调整深度。' +
-                                 (result['message'] if choices else '未找到满足逆解、腕部转角和接近连续性的路径，请另选抓姿。'))
+                                 result['message'])
         result.update(attempts=attempts, ik_failures=getattr(self.backend, "ik_failures", []))
         return result
 
     def _plan_choice(self, q0, chosen, photo, best_cost=math.inf):
         candidate, rank, tilt, flip, q_pre, grasp_flange, rotation, pos, pre = chosen
         stages = []
-        s1 = self.backend.plan_joint("1_PREGRASP", q0, q_pre)
+        s1 = self.joint_stage("1_PREGRASP", q0, q_pre)
         stages.append(s1)
         if not s1["ok"]:
             return self._failed("1_PREGRASP失败："+s1.get("error", "规划失败"), stages)
-        s2 = self.backend.plan_cartesian("2_APPROACH", s1["end_q"], grasp_flange)
+        s2 = self._measured_stage(self.backend.plan_cartesian(
+            "2_APPROACH", self.model_q(s1["end_q"]), grasp_flange))
         stages.append(s2)
         if not s2["ok"]:
             return self._failed("2_APPROACH失败："+s2.get("error", "规划失败"), stages)
@@ -325,7 +431,7 @@ class Planner:
         s3 = dict(stage="3_LIFT", ok=True, plan_ms=0., raw_waypoints=len(lift),
                   raw_points=lift, end_q=list(lift[-1]["q"]), note="接近完整轨迹原路反向抬起")
         stages.append(s3)
-        s4 = self.backend.plan_joint("4_RETURN_CAPTURE", s3["end_q"], photo)
+        s4 = self.joint_stage("4_RETURN_CAPTURE", s3["end_q"], photo)
         stages.append(s4)
         if not s4["ok"]:
             return self._failed("返回拍照位失败："+s4.get("error", "规划失败"), stages)
@@ -333,28 +439,31 @@ class Planner:
         # Score actual joint travel including approach, reverse lift and return.
         # A detour can cost more than suggested by endpoint IK alone.
         previous = q0
-        cost = 0.
-        wrist_limit = math.radians(self.cfg['safety'].get('max_j6_delta_deg', 100.))
-        for stage in stages:
-            for point in stage["raw_points"]:
-                q = point['q']
-                if abs(q[5]-q0[5]) > wrist_limit:
-                    return self._failed(stage['stage']+'轨迹超过 J6 转角范围', stages)
-                cost += weighted_motion(q, previous)
-                previous = q
-        if cost >= best_cost-1e-9:
-            return None
-
-        # The deployed receiver additionally verifies every interpolated interval.
+        previous_xyz = self.tcp_fk(q0)[:3,3].copy()
+        cost = tcp_m = wrist_rad = 0.
         profile = candidate.get('depth_profile')
+        wrist_limit = math.radians(self.cfg['safety'].get('max_j6_delta_deg', 100.))
         for stage in stages:
             if not stage["raw_points"]:
                 return self._failed(stage["stage"]+"未返回轨迹", stages)
             for point in stage["raw_points"]:
-                tcp = self.robot_model.fk(point["q"], "base_link", "link6") @ self.tcp
+                q = point['q']
+                if abs(q[5]-q0[5]) > wrist_limit:
+                    return self._failed(stage['stage']+'轨迹超过 J6 转角范围', stages)
+                tcp = self.tcp_fk(q)
                 error = self._surface_error(tcp, profile)
                 if error:
                     return self._failed(stage['stage']+error, stages)
+                cost += weighted_motion(q, previous)
+                tcp_m += np.linalg.norm(tcp[:3,3]-previous_xyz)
+                wrist_rad = max(wrist_rad, max(abs(q[j]-q0[j]) for j in (3,4,5)))
+                previous = q
+                previous_xyz = tcp[:3,3].copy()
+        score, terms = route_score(cost, tcp_m, wrist_rad, candidate['depth_fit'])
+        if score >= best_cost-1e-9:
+            return None
+
+        # The deployed receiver additionally verifies every interpolated interval.
         if hasattr(self.backend, 'validate_native'):
             from hggd_trajectory import convert_segments
             for phase in (stages[:2], stages[2:]):
@@ -362,13 +471,12 @@ class Planner:
                     nodes = convert_segments(phase)
                 except ValueError as exc:
                     return self._failed(phase[0]['stage']+'轨迹适配失败：'+str(exc), stages)
-                check = self.backend.validate_native(nodes)
+                check = self._validate_native(nodes)
                 if not check.get('valid'):
                     return self._failed(check['message'], stages)
-                # Check the in-between positions before committing to this
-                # candidate, so a poor fit can still fall back to its old Z.
+                # Recheck the entire interpolated path at the chosen contact.
                 for _, q in interpolated_nodes(nodes):
-                    tcp = self.robot_model.fk(q, "base_link", "link6") @ self.tcp
+                    tcp = self.tcp_fk(q)
                     if abs(q[5]-q0[5]) > wrist_limit:
                         return self._failed('插值轨迹超过 J6 转角范围', stages)
                     error = self._surface_error(tcp, profile)
@@ -381,6 +489,7 @@ class Planner:
                         flange_grasp=grasp_flange, flange_pregrasp=self._flange(rotation, pre))
         return dict(ok=True, plan_only=True, source_commit=SOURCE_COMMIT, start_q=q0,
                     selected_candidate_rank=rank, selected_candidate=selected, motion_cost=cost,
+                    route_score=score, score_terms=terms,
                     tilt_deg=tilt, flip_deg=flip, max_j6_delta_deg=self.cfg["safety"].get("max_j6_delta_deg", 100.),
                     target_tcp_mm=(pos*1000).tolist(), pregrasp_tcp_mm=(pre*1000).tolist(),
                     message=f"规划成功（候选#{rank}，前倾{tilt}°，{flip}°对称）",
@@ -390,19 +499,19 @@ class Planner:
 
     def validate_nodes(self, nodes, sample_period_us=10000, depth_profile=None):
         if hasattr(self.backend, 'validate_native'):
-            native = self.backend.validate_native(nodes)
+            native = self._validate_native(nodes)
             if not native.get('valid'):
                 return dict(native, plan_only=True, checked_points=0, checker='controller Program::append')
         # Materialize/validate first, before querying a planning service.
         samples = list(interpolated_nodes(nodes, sample_period_us))
         self.backend.prepare_scene(self.cfg, self.core)
         for i, (stamp, q) in enumerate(samples):
-            result = self.backend.state_valid(q)
+            result = self.backend.state_valid(self.model_q(q))
             if not result["valid"]:
                 return dict(valid=False, clear=False, plan_only=True, checked_points=i+1,
                             time_s=stamp/1e6, contacts=result.get("contacts", []),
                             message="最终插值轨迹未通过MoveIt碰撞/关节状态检查")
-            tcp = self.robot_model.fk(q, "base_link", "link6") @ self.tcp
+            tcp = self.tcp_fk(q)
             error = self._surface_error(tcp, depth_profile)
             if error:
                 return dict(valid=False, clear=False, plan_only=True, checked_points=i+1,
@@ -507,9 +616,9 @@ class RosBackend:
             raise RuntimeError("MoveIt未应用原始网格碰撞场景")
 
     @staticmethod
-    def validate_native(nodes):
+    def validate_native(nodes, **geometry):
         from controller_path_check import validate
-        return validate(nodes)
+        return validate(nodes, **geometry)
 
     def state_valid(self, q):
         from moveit_msgs.srv import GetStateValidity
@@ -623,14 +732,16 @@ class Worker:
             return dict(plan_only=True, source_commit=SOURCE_COMMIT, ros_initialized=self.backend is not None,
                         ros_domain_id=os.environ.get("ROS_DOMAIN_ID"), source="Heatmap-grasp v2.0")
         command = request.get("cmd")
-        if command not in ("plan", "validate_nodes"):
-            raise ValueError("只支持plan/validate_nodes/status；此worker没有执行接口")
+        if command not in ("plan", "validate_nodes", "view_plan"):
+            raise ValueError("只支持plan/validate_nodes/view_plan/status；此worker没有执行接口")
+        offsets = request.get('vision_offsets_deg')
+        vision_bias(offsets)  # Reject malformed requests before starting ROS.
         if command == "plan":
             q = six(request.get("q_rad"))  # No start fallback; validate before ROS.
             candidates = request.get("candidates")
             if not isinstance(candidates, list) or not candidates:
                 raise ValueError("需要原版adapt结构的candidates")
-        else:
+        elif command == "validate_nodes":
             list(interpolated_nodes(request.get("nodes"), request.get("sample_period_us", 10000)))
         if self.backend is None:
             self.backend = self.backend_factory(self.config)
@@ -639,10 +750,152 @@ class Worker:
             from tcp_profile import with_tool
             self.planner = Planner(self.backend, with_tool(self.config,tool), self.core)
             self.active_tool = copy.deepcopy(tool)
-        if command == "validate_nodes":
-            return self.planner.validate_nodes(request["nodes"], request.get("sample_period_us", 10000), request.get("depth_profile"))
-        return self.planner.plan(q, candidates, six(request["return_q"],"拍照位") if "return_q" in request else q,
-                                 fixed_pose=request.get("fixed_pose") is True)
+        if command == "view_plan":
+            result = self.plan_viewpoint(request)
+        else:
+            self.planner.set_offsets(offsets)  # Clear previous profile even on cached planner.
+            if command == "validate_nodes":
+                result = self.planner.validate_nodes(request["nodes"], request.get("sample_period_us", 10000), request.get("depth_profile"))
+            else:
+                result = self.planner.plan(q, candidates, six(request["return_q"],"拍照位") if "return_q" in request else q,
+                                           fixed_pose=request.get("fixed_pose") is True, vertical=request.get("vertical", False))
+        if offsets is not None:
+            result['vision_offsets_deg'] = offsets
+            result['path_frame'] = 'encoder'
+        return result
+
+    def plan_viewpoint(self, request):
+        """Plan a lateral eye-in-hand observation pose and its vendor-checked path.
+
+        Anchor both optical centres to the frozen main view. The active
+        tool TCP is used only for the unchanged trajectory validation.
+        """
+        from multiview import as_rigid, rigid_inverse, observation_pose, duplicate_view
+        self.planner.set_offsets(request.get('vision_offsets_deg'))
+        from hggd_trajectory import convert_segments, scale_nodes, speed_factor
+        start = six(request.get("start_q"), "起点")
+        role = request.get("role")
+        if role not in ("left", "right", "main"):
+            raise ValueError("侧视角色无效")
+        factor = speed_factor(request.get("speed_scale", 1.))
+        goal_q = six(request.get("goal_q"), "主拍照位") if role == "main" else None
+        main_q = six(request.get("main_q", goal_q or start), "主拍照位")
+        try:
+            check_view_motion(start, main_q, goal=goal_q)
+        except ViewJointLimit as exc:
+            return dict(ok=False, error=str(exc)+'，请在合适位置重新拍摄主视角',
+                        failures={'起点或返回位超出 ±90°': 1})
+        if role != "main":
+            target = np.asarray(request.get("target_xyz_m"), dtype=float)
+            if target.shape != (3,) or not np.isfinite(target).all():
+                raise ValueError("目标中心必须是3个有限数值")
+            if np.linalg.norm(target) > 2.:
+                raise ValueError("目标中心超出工作空间")
+            main_camera = as_rigid(request.get("main_camera"), "主视角相机位姿")
+            def optical_fk(q):
+                return self.planner.robot_model.fk(self.planner.model_q(q), "base_link", "link6")
+            main_flange = optical_fk(main_q)
+            # Recover the exact extrinsic used for this image, including
+            # the selected profile, without changing calibration or TCP.
+            handeye = rigid_inverse(main_flange) @ main_camera
+            previous = dict(request.get("other_cameras", {}), main=main_camera)
+        from collections import Counter
+        failures = Counter()
+        angles = (25., 20., 15., 10., 5., 3.)
+        last_error = ''
+        last_limit = ''
+        if hasattr(self.backend, 'ik_failures'):
+            self.backend.ik_failures.clear()
+
+        def solve(side, angle, diagonal):
+            nonlocal last_limit
+            desired = observation_pose(main_camera, target, side, angle, diagonal)
+            flange = desired @ rigid_inverse(handeye)
+            pose = self.planner._pose(flange[:3, :3], flange[:3, 3])
+            raw = self.planner.solve_ik(start, pose)
+            if raw is None:
+                failures['逆解未找到'] += 1
+                return
+            q = self.planner._nearest_periodic(raw, start)
+            if q is None:
+                failures['关节不可表示'] += 1
+                return
+            try:
+                check_view_motion(start, main_q, goal=q)
+            except ViewJointLimit as exc:
+                failures['观察位关节转角超出 ±90°'] += 1
+                last_limit = str(exc)
+                return
+            actual = optical_fk(q) @ handeye
+            if duplicate_view(actual, previous, target):
+                failures['视角重复'] += 1
+                return
+            if (np.linalg.norm(actual[:3,3]-desired[:3,3]) > .003 or
+                    actual[:3,2] @ desired[:3,2] < math.cos(math.radians(1.))):
+                failures['光心或光轴偏离'] += 1
+                return
+            if not self.backend.state_valid(self.planner.model_q(q))["valid"]:
+                failures['碰撞或状态无效'] += 1
+                return
+            return dict(q=q, camera=actual, side=side, angle=angle, diagonal=diagonal)
+
+        def observations():
+            if role == 'main':
+                yield dict(q=goal_q, side=role, angle=0., diagonal=0.)
+                return
+            # A slot identifies the image in storage, not necessarily its physical side.
+            # After a substitute was captured, re-rank against its measured pose.
+            adaptive = bool(request.get('adaptive') and len(previous) > 1)
+            if not adaptive:
+                for b in (0., 35., -35.):
+                    for a in angles:
+                        opt = solve(role, a, b)
+                        if opt:
+                            yield opt
+            other = 'right' if role == 'left' else 'left'
+            options = []
+            for side in ((role, other) if adaptive else (other,)):
+                for b in (0., -35., 35., -60., 60.):
+                    for a in (35., 30.) + angles:
+                        opt = solve(side, a, b)
+                        if opt:
+                            options.append(opt)
+            # One-shot dual capture needs only one additional viewpoint.
+            pair = request.get('mode') == 'triple' and len(previous) == 1
+            yield from _rank_observations(options, previous, target, start, pair)
+
+        for opt in observations():
+            try:
+                destination = opt['q']
+                result = self.planner.joint_stage("VIEW_" + role.upper(), start, destination)
+                if not result.get("ok"):
+                    failures['路径规划失败'] += 1
+                    last_error = str(result.get('error',''))[:100]
+                    continue
+                nodes = scale_nodes(convert_segments([result]), factor)
+                if (len(nodes) < 2 or _distance_q(nodes[0]["q"], start) > 1e-4
+                        or _distance_q(nodes[-1]["q"], destination) > 1e-4):
+                    failures['轨迹端点不一致'] += 1
+                    continue
+                check_view_motion(start, main_q, nodes=nodes)
+                check = self.planner.validate_nodes(nodes)
+                if check.get("valid") is not True:
+                    failures['轨迹校验未通过'] += 1
+                    last_error = str(check.get('message',''))[:100]
+                    continue
+                return dict(ok=True, role=role, angle_deg=opt['angle'], diagonal_deg=opt['diagonal'],
+                            adaptive='gap' in opt, physical_side=opt['side'], separation_deg=opt.get('gap'),
+                            nodes=nodes, duration=nodes[-1]["t_us"] / 1e6,
+                            speed_scale=factor, check=check, goal_q=np.asarray(destination, dtype=float).tolist())
+            except ViewJointLimit as exc:
+                failures['换位路径关节转角超出 ±90°'] += 1
+                last_limit = str(exc)
+            except (ValueError, KeyError, TypeError, FloatingPointError) as exc:
+                failures['轨迹转换或校验失败'] += 1
+                last_error = str(exc)[:100]
+        summary = '，'.join(f'{name} {count} 次' for name,count in failures.items())
+        return dict(ok=False, error=('返回主拍照位失败' if role=='main' else '没有可达的新观察位')+
+                    '（'+summary+'）'+'。'.join(s for s in (last_limit,last_error) if s), failures=dict(failures))
 
     def close(self):
         if self.backend is not None:

@@ -20,9 +20,9 @@ struct ToolScope {
 };
 using R=Eigen::Matrix3d;
 using Time=std::uint64_t;  // monotonic microseconds on the controller
-constexpr double dt=.001, accel=.20, pi=3.141592653589793;
+constexpr double dt=.001, accel=.40, pi=3.141592653589793;
 constexpr double jog_decel=.80; // rad/s², manual stop only
-constexpr int max_speed=20;
+constexpr int max_speed=40;
 constexpr double counts_per_turn=524288., joint_rate=pi/180.;
 constexpr Time silence=120000, max_hold=90000000;
 constexpr Time tracking_window=100000; // bounded software lag budget, not a measured drive delay
@@ -65,7 +65,7 @@ bool geometry_ok(const Q&);
 bool geometry_feedback_ok(const Q&);
 // A manual jog inside the buffer may only preserve/increase EACH clearance.
 // Once outside, that constraint cannot be crossed back into the buffer.
-bool geometry_transition_ok(const Q& from,const Q& to);
+bool geometry_transition_ok(const Q& from,const Q& to,bool vertical_retreat=false);
 Q measured_radians(const std::int32_t* inc);
 bool as_counts(const Q&,std::int32_t* inc);
 
@@ -83,7 +83,7 @@ class Controller {
     Time last=0,last_sample=0,began=0,settling=0;
     Time still_since=0,first_still_sample=0;
     int quiet=0;
-    bool latch=false,issued_motion=false;
+    bool latch=false,issued_motion=false,vertical_retreat=false;
     void stop(Reason,bool);
     void fault(Reason);
     bool accept(const Command&,Time);

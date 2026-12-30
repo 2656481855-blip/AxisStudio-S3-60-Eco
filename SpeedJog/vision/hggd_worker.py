@@ -20,6 +20,7 @@ from typing import Optional, Tuple
 
 import cv2
 import numpy as np
+from tcp_profile import opening_m
 
 REFERENCE = Path(__file__).resolve().parents[2] / "Heatmap-grasp-reference"
 COMMIT = "d746a4e7121e07c4361901240543d968248813e6"
@@ -106,10 +107,13 @@ class Worker:
         self.hggd_dir = Path(os.environ.get("AXIS_HGGD_SOURCE", "~/third_party/HGGD")).expanduser()
         self.checkpoint = Path(os.environ.get("AXIS_HGGD_CHECKPOINT", str(self.hggd_dir / "realsense_checkpoint"))).expanduser()
 
-    def candidate_config(self):
+    def candidate_config(self, request=None, *, masked=True):
         # A selected object may be on a different support outside the old ROI.
         # Preserve its raw pose and backoff. Planning checks the actual surfaces.
         config = copy.deepcopy(self.config)
+        config['gripper_z_efg_c50'].update(max_width_m=opening_m(request or {}),width_safety_margin_m=0.)
+        if not masked:
+            return config
         area = config['table_and_workspace']
         for axis in ('x','y'):
             area[axis+'_min_m'] = -float('inf')
@@ -117,11 +121,135 @@ class Worker:
         area['safe_grasp_z_min_m'] = -float('inf')
         return config
 
-    def camera_frame(self, q):
-        return self.model.fk(joints(q), "base_link", "link6") @ self.handeye
+    def camera_frame(self, q, override=None):
+        extrinsic = self.handeye if override is None else np.asarray(override,dtype=float)
+        if (extrinsic.shape!=(4,4) or not np.isfinite(extrinsic).all()
+            or not np.allclose(extrinsic[3],[0,0,0,1])
+            or not np.allclose(extrinsic[:3,:3].T@extrinsic[:3,:3],np.eye(3),atol=1e-6)
+            or np.linalg.det(extrinsic[:3,:3])<0):
+            raise ValueError("无效的相机到法兰变换")
+        return self.model.fk(joints(q), "base_link", "link6") @ extrinsic
+
+    def request_camera(self, q, request):
+        override = request.get("link6_from_camera")
+        offsets_deg = request.get("vision_offsets_deg")
+        if offsets_deg is not None:
+            from multiview import vision_bias
+            if override is None:
+                raise ValueError("联合标定缺少配套的手眼变换")
+            q = (joints(q) + vision_bias(offsets_deg)).tolist()
+        return self.camera_frame(q, override)
+
+    def infer_views(self, request):
+        """HGGD once per view, then one base-frame grasp set with symmetry dedupe.
+
+        Each view keeps its own RGB-D, depth mask and heatmap.  The TCP pose is
+        expressed in base_link for every view; ``camera_grasp`` is expressed in
+        the MAIN camera frame so the existing overlay and click selection work.
+        """
+        from multiview import dedupe_candidates
+        from tcp_profile import with_tool
+        self.last = None
+        items = request.get("views")
+        if not isinstance(items, list) or not 2 <= len(items) <= 3:
+            raise ValueError("多视角推理需要 2–3 个视角")
+        roles = [item.get("role") for item in items]
+        if (roles[0] != "main" or len(set(roles)) != len(roles)
+                or any(role not in ("main", "left", "right") for role in roles)):
+            raise ValueError("多视角请求必须以主视角开始且视角不重复")
+        if self.engine is None:
+            if self.engine_factory is None:
+                if not (self.hggd_dir / "models/anchornet.py").is_file():
+                    raise ValueError("缺少 HGGD 源码：" + str(self.hggd_dir))
+                if not self.checkpoint.is_file():
+                    raise ValueError("缺少 HGGD RealSense 权重：" + str(self.checkpoint))
+            factory = self.engine_factory or upstream_engine(self.reference)
+            args = argparse.Namespace(center_num=48, all_points_num=25600, group_num=512,
+                                      local_k=10, heatmap_thres=.01, top_k=25)
+            self.engine = factory(self.hggd_dir, self.checkpoint, args)
+        prepared = []
+        for item in items:
+            role = item.get("role")
+            directory = Path(item["capture_dir"]).resolve()
+            if not item.get("mask_path"):
+                raise ValueError("请先为" + role + "选择目标掩膜")
+            rgb = np.load(directory / "rgb.npy", allow_pickle=False)
+            depth = np.load(directory / "depth.npy", allow_pickle=False)
+            meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
+            meta = meta.get("meta", meta)
+            k = meta["intrinsics"]
+            intrinsics = [k[n] for n in ("fx", "fy", "ppx", "ppy")]
+            if rgb.dtype != np.uint8 or rgb.shape != (*depth.shape, 3):
+                raise ValueError("彩色图和对齐深度的尺寸不一致")
+            if len(intrinsics) != 4 or not np.isfinite(intrinsics).all() or min(intrinsics[:2]) <= 0:
+                raise ValueError("相机内参无效")
+            mask = np.load(item["mask_path"], allow_pickle=False)
+            q = joints(item.get("q_rad"))
+            base_camera = self.request_camera(q, request)
+            if role != "main" and item.get("registered_camera") is not None:
+                from multiview import as_rigid
+                base_camera = as_rigid(item["registered_camera"], "配准相机位姿")
+            prepared.append(dict(role=role, directory=directory, rgb=rgb, depth=depth, intrinsics=intrinsics,
+                                 mask=mask, q=q, base_camera=base_camera,
+                                 capture_id=item.get("capture_id", "")))
+        display_base_camera = prepared[0]["base_camera"]
+        offset = self.config["gripper_z_efg_c50"].get("approach_depth_offset_m", 0)
+        all_candidates, rejected, views = [], {}, []
+        images = {"heatmap": False, "rectangles": False}
+        for entry in prepared:
+            role = entry["role"]
+            rows, heatmap, rectangles, peaks = infer_target(
+                self.engine, entry["rgb"], entry["depth"], entry["intrinsics"], entry["mask"])
+            config = with_tool(self.candidate_config(request), request.get("tool_m"))
+            tcp = self.core.calibration_transforms(config)[0]
+            candidates, counts = self.core.adapt_graspnet_candidates(
+                rows, entry["base_camera"], tcp, config)
+            for key, value in counts.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    rejected[key] = rejected.get(key, 0) + type(value)(value)
+            frame_hash = hashlib.sha256(entry["rgb"].tobytes() + entry["depth"].tobytes()
+                                        + entry["mask"].tobytes()).hexdigest()
+            for i, candidate in enumerate(candidates[:12]):
+                candidate["id"] = "h" + frame_hash[:12] + "-" + str(i + 1)
+                candidate["view_role"] = role
+                candidate["view_capture_id"] = entry["capture_id"]
+                to_main = np.linalg.inv(display_base_camera)
+                camera_tcp = to_main @ np.asarray(candidate["tcp_grasp"]["matrix"])
+                rotation = camera_tcp[:3, :3] @ self.core.R_GRASPNET_TO_TCP.T
+                candidate["approach_m"] = candidate["depth_m"] + offset
+                center = camera_tcp[:3, 3] - camera_tcp[:3, 2] * candidate["approach_m"]
+                candidate.update(camera_grasp=dict(rotation=rotation.tolist(), translation_m=center.tolist()),
+                                 base_pose_valid=True)
+            from grasp_depth import annotate
+            annotate(candidates[:12], entry["depth"], entry["mask"], entry["intrinsics"], entry["base_camera"])
+            for name, value in (("heatmap", heatmap), ("rectangles", rectangles)):
+                if value is not None:
+                    if not cv2.imwrite(str(entry["directory"] / (name + ".jpg")), value):
+                        raise ValueError("无法保存 HGGD " + name)
+                    if role == "main":
+                        images[name] = True
+            all_candidates.extend(candidates[:12])
+            views.append(dict(role=role, capture_id=entry["capture_id"], peaks=int(peaks),
+                              network_predictions=len(rows), accepted=int(counts.get("accepted", 0)),
+                              candidates=int(min(len(candidates), 12))))
+        merged = dedupe_candidates(all_candidates, limit=12)
+        candidates = merged["candidates"]
+        frame_hash = hashlib.sha256(b"".join(
+            entry["rgb"].tobytes() + entry["depth"].tobytes() + entry["mask"].tobytes()
+            for entry in prepared)).hexdigest()
+        self.last = dict(q_rad=prepared[0]["q"], candidates=candidates, frame_hash=frame_hash)
+        message = ("已生成 HGGD 多视角抓姿（%d 视角，去重 %d 条）" % (len(views), merged["removed"])
+                   if candidates else "多视角 HGGD 未生成可用抓姿")
+        return dict(engine="HGGD", source_commit=COMMIT, candidates=candidates, rejected=rejected,
+                    stats=dict(num_2d_peaks=sum(v["peaks"] for v in views),
+                               network_predictions=sum(v["network_predictions"] for v in views),
+                               views=views, merged_removed=int(merged["removed"])),
+                    images=images, calibrated=True, message=message, multiview=True)
 
     def infer(self, request):
         self.last = None
+        if request.get("views") is not None:
+            return self.infer_views(request)
         if request.get("snapshot"):
             with np.load(request["snapshot"], allow_pickle=False) as frame:
                 rgb = frame["rgb"].copy()
@@ -161,10 +289,10 @@ class Worker:
             rows,heatmap,rectangles,peaks=self.engine.infer_rgbd(rgb,depth,tuple(intrinsics))
         # Only the filters and ranking supplied by the requested upstream code.
         candidates, counts = [], dict(input=len(rows), accepted=0)
-        base_camera = self.camera_frame(q) if q is not None else None
+        base_camera = self.request_camera(q, request) if q is not None else None
         if base_camera is not None:
             from tcp_profile import with_tool
-            config=with_tool(self.candidate_config() if mask_path else self.config,request.get('tool_m'))
+            config=with_tool(self.candidate_config(request, masked=bool(mask_path)),request.get('tool_m'))
             tcp=self.core.calibration_transforms(config)[0]
             candidates, counts = self.core.adapt_graspnet_candidates(rows, base_camera, tcp, config)
         frame_hash = hashlib.sha256(rgb.tobytes() + depth.tobytes() + (mask.tobytes() if mask_path else b'')).hexdigest()
@@ -172,8 +300,8 @@ class Worker:
             candidate["id"] = "h" + frame_hash[:12] + "-" + str(i+1)
             camera_tcp = np.linalg.inv(base_camera) @ np.asarray(candidate["tcp_grasp"]["matrix"])
             rotation = camera_tcp[:3, :3] @ self.core.R_GRASPNET_TO_TCP.T
-            center = camera_tcp[:3, 3] - camera_tcp[:3, 2] * (
-                candidate["depth_m"] + self.config["gripper_z_efg_c50"].get("approach_depth_offset_m", 0))
+            candidate["approach_m"] = candidate["depth_m"] + self.config["gripper_z_efg_c50"].get("approach_depth_offset_m", 0)
+            center = camera_tcp[:3, 3] - camera_tcp[:3, 2] * candidate["approach_m"]
             candidate.update(camera_grasp=dict(rotation=rotation.tolist(), translation_m=center.tolist()),
                              base_pose_valid=True)
         if mask_path:
@@ -195,7 +323,7 @@ class Worker:
         if cmd == "infer":
             return self.infer(request)
         if cmd == "camera_frame":
-            return dict(base_from_camera=self.camera_frame(request.get("q_rad")).tolist())
+            return dict(base_from_camera=self.request_camera(request.get("q_rad"),request).tolist())
         if cmd == "status":
             return dict(engine="HGGD", source_commit=COMMIT, loaded=self.engine is not None,
                         source_present=(self.hggd_dir / "models/anchornet.py").is_file(),

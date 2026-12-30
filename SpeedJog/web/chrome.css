@@ -143,3 +143,42 @@ footer{padding:0 18px}
 
 .robotSpeed{display:flex;align-items:center;gap:9px;color:#dbe4ff;white-space:nowrap;font-size:13px}.robotSpeed input{width:100px;accent-color:#6a87ff}.robotSpeed output{min-width:38px;font-variant-numeric:tabular-nums}#inspector .speed,.targetRate{display:none!important}
 @media(max-width:1200px){.robotSpeed input{width:65px}.deviceName{display:none}}
+
+/* Shared draggable real-machine controls. */
+.rail .toolTabs .openJog{height:34px;border-radius:7px;padding:0 11px;margin:0 5px;border:1px solid #cbd9f8;background:#f4f8ff;color:#3659b6;font-weight:600}
+.rail .toolTabs .openJog[aria-expanded=true]{background:var(--blue);color:white;border-color:var(--blue)}
+#jogFloat{position:fixed;z-index:50;display:flex;flex-direction:column;width:min(334px,calc(100vw - 12px));max-height:calc(100dvh - var(--head) - 14px);background:white;border:1px solid #cbd7eb;border-radius:14px;box-shadow:0 14px 44px #101b3830,0 3px 9px #15244812;color:var(--ink);user-select:none;overflow:hidden;font-size:13px}
+#jogFloat[hidden],#jogFloat [hidden]{display:none!important}
+.jfHandle,.jfFoot,.jfCaption,.jfGrip,.jfTools,.jfSwitch,.jfAxis{display:flex;align-items:center;gap:8px}
+.jfHandle{flex:none;background:#1b2944;padding:9px 11px;color:#fff;cursor:grab;touch-action:none}
+.jfHandle:active{cursor:grabbing}
+.jfHandle i{color:#adbfda}
+.jfHandle strong{font-size:15px}
+#jfState{margin-left:auto;color:#ffce94;font-size:12px}
+#jfState.ready{color:#8de4cd}
+.jfClose{width:28px;height:28px;font:23px/1 Arial;color:#e4edff;border-radius:6px}
+.jfClose:hover{background:#354768;color:white}
+.jfBody{padding:13px 15px 0;overflow:auto;min-height:0;overscroll-behavior:contain}
+.jfBody button,.jfFoot button{flex:1;border-radius:7px;min-height:33px;border:1px solid var(--line);font-weight:500}
+.jfBody button:enabled:hover{background:#f1f6ff;border-color:#b6cbff;color:var(--blue)}
+.jfSwitch{padding:3px;background:#f0f4fa;gap:3px;border-radius:9px;margin-bottom:8px}
+.jfSwitch button{min-height:30px;border:none;color:#5a708d}
+.jfSwitch button[aria-pressed=true]{background:#fff;color:var(--blue);font-weight:600;box-shadow:0 1px 4px #20345a16}
+.jfCaption,.jfFoot{justify-content:space-between;font-size:12px;color:#617590}
+.jfCaption{margin:12px 0 4px}
+#jfRate{color:#345cad;font-variant-numeric:tabular-nums}
+.jfAxis{display:grid;grid-template-columns:30px 1fr 98px 1fr;padding:4px 0}
+.jfAxis output{text-align:center;font:600 14px var(--mono)}
+.jfAxis button{font:20px Arial;color:#315eb7;touch-action:none;background:#f8faff;border-color:#dbe5fa}
+#jogFloat .jfAxis button.held{background:var(--blue);color:white;border-color:var(--blue)}
+.jfGrip{margin:9px 0;border-top:1px solid var(--line);padding-top:11px}
+.jfGrip strong{margin-right:8px}
+#jfRecord{color:var(--blue);background:#eff4ff;border-color:#dfebff}
+#jfNote{color:#526782;font-size:12px;line-height:1.5;overflow-wrap:anywhere;padding-top:8px;min-height:26px}
+#jfNote.bad{color:#ae4725}
+.jfFoot{padding:10px 15px 12px;flex:none}
+.jfFoot #jfStop{flex:none;padding:0 13px;border-color:#f1c8bf;color:#b7452a;background:#fff5f3;font-weight:600}
+.jfFoot kbd{font:11px var(--mono)}
+@media(max-width:1200px){.rail .toolTabs .openJog{font-size:13px;padding:0 7px;gap:4px;margin:0 2px}}
+@media(max-width:760px){.rail .toolTabs .openJog{font-size:12px;padding:0 5px;height:30px}}
+@media(max-height:720px){.jfAxis{padding:2px 0}.jfAxis button{min-height:29px}.jfBody{padding-top:9px}.jfCaption{margin-top:6px}}

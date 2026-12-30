@@ -25,9 +25,10 @@ hud.lastChild.textContent='等待实测 · 基座系';
 const blocks=window.AxisBlocks.init({read:()=>doc,selected:()=>selected,commit,report});
 const calibration=window.TcpCalibration.init({host:$('#tcpCalibration'),sample:()=>readout.sample(),
   modelTcp:robotData.link_e.p,
-  activeTool:chrome.profile?.tool,applyTool:chrome.applyTool,
+  activeTool:chrome.profile?.tool,activeOpening:chrome.profile?.max_opening_mm,applyTool:chrome.applyTool,
+  jointCalibration:chrome.profile?.joint_calibration,
   flange:window.TcpCalibrationMath.flange,solve:window.TcpCalibrationMath.solve,
-  isBusy:()=>busy||live.active||!!controller||playing,report});
+  isBusy:()=>busy||live.active||!!controller||playing||!!window.AxisJogPanel?.pending,report});
 function programStatus(phase,message){
   programPhase=phase;
   if(phase==='planning'||phase==='idle')completedSteps.clear();
@@ -206,13 +207,14 @@ $('#removePoint').onclick=()=>{
 function updateControls(){
   window.AxisSpeed?.busy('program',busy||!!controller||live.active);
   const preparing=!!controller;
-  $('#capture').disabled=preparing||playing||busy||failedRead||!readout.sample();
+  window.AxisJogPanel?.block(busy||preparing||playing||viewMode!=='actual');
+  $('#capture').disabled=preparing||playing||busy||failedRead||live.active||!!window.AxisJogPanel?.pending||!readout.sample();
   $('#play').disabled=busy||!doc.blocks.length||preparing||!live.canPress();
   $('#play').innerHTML=icon('Play',15)+(live.button===$('#play')?(programPhase==='running'?'正在运行':'正在准备'):'运行程序');
   $('#previewPlay').disabled=viewMode!=='preview'||!plan||busy||preparing;
   $('#previewPlay').textContent=playing?'暂停展示':'播放轨迹';
   $('#showTrajectory').hidden=page!=='program';
-  $('#showTrajectory').disabled=busy||preparing||page!=='program'||!doc.blocks.length;
+  $('#showTrajectory').disabled=busy||preparing||live.active||!!window.AxisJogPanel?.pending||page!=='program'||!doc.blocks.length;
   $('#actualView').disabled=busy;
   $('#stop').disabled=!live.active&&!plan&&!preparing;
   $('#scrub').disabled=viewMode!=='preview'||!plan||busy;
@@ -353,6 +355,7 @@ function switchPage(to,remember=true){
   if(busy||!['points','program','calibration'].includes(to))return;
   if(to===page&&remember)return;
   if(to!==page){
+    window.AxisJogPanel?.stop();
     blocks.end();resetPreview();
     page=to;
   }

@@ -2,7 +2,7 @@
 
 The model is read from the exact AxisJog/model_config.hpp used by SpeedJog.
 GraspNet-to-TCP conversion reuses the existing grasp_core implementation, with
-the 46 mm opening cap and without silently changing a selected orientation.
+the active tool's opening cap and without silently changing a selected orientation.
 """
 from __future__ import annotations
 
@@ -21,11 +21,12 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
+from tcp_profile import DEFAULT_OPENING_MM
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_HEADER = ROOT.parent / "AxisJog" / "model_config.hpp"
 LEGACY = (ROOT.parent / "Heatmap-grasp-reference" if os.name == "nt" else Path.home() / "ESTUN_ros_ws")
-MAX_WIDTH_M = .046
+MAX_WIDTH_M = DEFAULT_OPENING_MM / 1000.
 MIN_WIDTH_M = .005
 DEPTH_RANGE_M = (.15, 1.20)
 WRIST_LIMIT_DEG = 100.
@@ -293,7 +294,7 @@ def inner_labels(row, scene, labels):
     return int(np.sum(inside & labels)), int(np.sum(inside & ~labels))
 
 
-def adapt_opening(row, target):
+def adapt_opening(row, target, max_width_m=MAX_WIDTH_M):
     """Derive a C50 opening only when the entire observed jaw section fits.
 
     Prediction width is a real finger spacing, not a scale-free score. Changing
@@ -309,7 +310,7 @@ def adapt_opening(row, target):
     if not np.allclose(r.T @ r, np.eye(3), atol=1e-4) or abs(np.linalg.det(r)-1) > 1e-4:
         raise Rejected("invalid_grasp", "抓姿旋转矩阵无效")
     adapted = original.copy()
-    adapted[1] = min(MAX_WIDTH_M, float(original[1]))
+    adapted[1] = min(max_width_m, float(original[1]))
     local = (np.asarray(target)-original[13:16]) @ r
     # Include 1 mm at the finger tips/base and height edges, so a section cannot
     # pass only because the points sit immediately outside an open-box test.
@@ -324,7 +325,7 @@ def adapt_opening(row, target):
         raise Rejected("target_too_wide", "选中目标截面不能落入C50开口，不能强制收窄",
                        required_width_mm=(2*half_extent+.002)*1000, available_width_mm=adapted[1]*1000)
     return adapted, dict(raw_grasp=original.tolist(), raw_width_m=float(original[1]),
-                         adapted_width_m=float(adapted[1]), width_adapted=bool(original[1]>MAX_WIDTH_M),
+                         adapted_width_m=float(adapted[1]), width_adapted=bool(original[1]>max_width_m),
                          observed_section_points=count, observed_section_half_extent_mm=half_extent*1000,
                          section_coverage=1., section_side_reserve_mm=1.)
 

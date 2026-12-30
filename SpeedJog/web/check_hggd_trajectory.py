@@ -3,7 +3,42 @@ import json
 import math
 from pathlib import Path
 import unittest
-from hggd_trajectory import convert_segments
+from hggd_trajectory import ViewJointLimit, check_view_motion, convert_segments
+
+
+class ViewTravelTests(unittest.TestCase):
+    def test_signed_relative_limit_on_all_axes_without_wrapping(self):
+        origin=[math.radians(-170),0.,0.,0.,math.radians(-210),0.]
+        for j in range(6):
+            for sign in (-1,1):
+                q=origin.copy()
+                q[j]+=sign*math.pi/2
+                check_view_motion(origin,origin,goal=q)
+                for extra in (1e-6, 2*math.pi):
+                    bad=q.copy()
+                    bad[j]+=sign*extra
+                    with self.assertRaisesRegex(ViewJointLimit,f'J{j+1} '):
+                        check_view_motion(origin,origin,goal=bad)
+
+    def test_cross_side_and_accumulated_travel(self):
+        main=[0.]*6
+        start=[math.radians(60)]*6
+        with self.assertRaisesRegex(ViewJointLimit,'本次换位起点'):
+            check_view_motion(start,main,goal=[math.radians(-60)]*6)
+        with self.assertRaisesRegex(ViewJointLimit,'主拍照位'):
+            check_view_motion(start,main,goal=[math.radians(100)]*6)
+
+    def test_between_node_extrema(self):
+        # Both knots and the 10 ms sample grid are inside the limit.
+        for sign in (1,-1):
+            for ratio in (1., .5):
+                nodes=[dict(q=[sign*(math.pi/2-1e-6)]*6,v=[sign*v]*6,t_us=t)
+                       for t,v in [(0,.001),(10000,-.001*ratio)]]
+                with self.assertRaises(ViewJointLimit):
+                    check_view_motion([0.]*6,[0.]*6,nodes=nodes)
+                for n in nodes:
+                    n['q']=[sign*(math.pi/2-3e-6)]*6
+                check_view_motion([0.]*6,[0.]*6,nodes=nodes)
 
 
 class TrajectoryTests(unittest.TestCase):
@@ -27,7 +62,7 @@ class TrajectoryTests(unittest.TestCase):
                     if 0<u<1:peak_speed=max(peak_speed,abs((b+u*(2*c+3*u*d))/h))
                 peak_accel=max(peak_accel,abs(2*c)/(h*h),abs(2*c+6*d)/(h*h))
         self.assertLessEqual(peak_speed,math.radians(10)+1e-10)
-        self.assertLessEqual(peak_accel,.20+1e-10)
+        self.assertLessEqual(peak_accel,.40+1e-10)
         return peak_speed,peak_accel
 
     def test_time_scaling_preserves_curve_and_enforces_transport_speed(self):

@@ -1,0 +1,49 @@
+html[data-page=camera] :is(.fileTools,.editTools,.projectBox,#machineTools){display:none}
+#calSpace{grid-area:workspace;display:grid;grid-template-columns:minmax(356px,.8fr) minmax(490px,1.32fr);gap:16px;min-height:0;padding:16px;background:#edf2f8;color:var(--ink);overflow:auto}
+.calPanel{display:flex;flex-direction:column;gap:13px;min-width:0;min-height:0;overflow:auto;background:white;padding:18px;border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 9px #1d36540a}
+#calSpace :is(h2,h3,p){margin:0}
+#calSpace h2{font-size:18px}#calSpace h3{font-size:14px}
+#calSpace :is(p,small,#deviceSN,#poseSource){color:var(--muted);font-size:12px;line-height:1.65}
+#calSpace a,footer a,#nSamples{color:var(--blue);padding:0 4px}
+.calRow{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.calTag{border-radius:15px;padding:4px 10px;font-size:12px;color:#256f61;background:#e7f7f1}
+#calSpace :is(input,select){font:inherit;color:var(--ink);border:1px solid #d3deec;border-radius:7px;padding:7px 10px;min-width:0;background:white}
+#calSpace :is(#camName,#camList){flex:1}
+.boardSettings{display:grid;grid-template-columns:repeat(2,1fr);align-items:center;gap:8px;background:#f4f7fb;padding:12px;border-radius:9px;font-size:13px}
+.boardSettings label{white-space:nowrap;font-size:12px}
+#calSpace .boardSettings input{width:62px;padding:5px}
+#calSpace input:disabled{color:var(--muted);background:#f8fafc}
+#samples{min-height:110px;flex:1;border-block:1px solid var(--line);overflow:auto;padding:6px 0}
+#samples:empty:before{content:'拍照后在这里查看记录';color:var(--muted);display:block;text-align:center;padding:36px 0;font-size:13px}
+#samples>div{display:flex;align-items:center;gap:4px;border-radius:7px}
+#samples button{background:none;border:0;padding:10px;color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+#samples button:first-child{display:flex;justify-content:space-between;gap:10px;align-items:center;flex:1;text-align:left}
+#samples button:last-child{color:var(--muted)}
+#samples>div:hover,#samples>div.current{background:#eff4ff}
+#samples>div.current button:first-child{color:var(--blue);font-weight:600}
+#calSpace .calPhoto{background:#182337;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:1;min-height:235px;border-radius:10px;color:#d4deef}
+.calPhoto img,.calPhoto canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#calSpace [hidden]{display:none!important}
+#calQ,.calValues{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;font-variant-numeric:tabular-nums}
+#newPose .calValues{grid-template-columns:repeat(3,minmax(0,1fr))}
+.calValues span,#calQ span{background:#f3f6fa;padding:8px 6px;border-radius:6px;text-align:center;font-size:13px}
+.calValues b,#calQ b{display:block;font-size:11px;color:var(--muted);font-weight:500;margin-bottom:3px}
+#calSpace .quality{padding-top:6px}#calMessage.bad,#calSpace .bad{color:#bf4622}
+#resultBox{border-top:1px solid var(--line);padding-top:12px}#newPose{margin:10px 0}
+#calPreview #calQ{padding-bottom:12px;border-bottom:1px solid var(--line)}
+#calSpace .btn{gap:7px;white-space:nowrap;min-height:35px}
+.calSolve{flex:none;flex-wrap:wrap}
+.calSolve .btn{flex:1}
+.calBias{margin:8px 0;padding:9px 12px;background:#eef8f5;color:#237461;border-radius:8px;font-size:12px;line-height:1.7}
+.calBias strong{display:block;font-size:13px;font-variant-numeric:tabular-nums}
+@media(max-height:825px) and (min-width:901px){
+  #calSpace{padding:10px;gap:10px}
+  .calPanel{padding:12px;gap:8px}
+  .calValues span,#calQ span{padding:5px}
+  #newPose{margin:5px 0}
+  #calPreview #calQ{padding-bottom:8px}
+  .boardSettings{padding:7px 10px;gap:4px}
+  #calSpace h2{font-size:16px}
+  #samples{min-height:90px}
+}
+@media(max-width:900px){#calSpace{display:flex;flex-direction:column}#calSpace .calPanel{overflow:visible;flex:none}#calPreview{order:-1}#samples{max-height:260px}#calQ,.calValues{grid-template-columns:repeat(3,1fr)}}

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN" data-page="@page@">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="axis-key" content="@key@"><title>AxisStudio · 视觉标定</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/axis.css"><link rel="stylesheet" href="/chrome.css">
+<link rel="stylesheet" href="/camera_library.css">
+<script defer src="/model.js"></script><script defer src="/chrome.js"></script>
+<script defer src="/robot_speed.js"></script><script defer src="/camera_library.js"></script>
+</head>
+<body><div class="shell">
+@chrome@
+<div id="calSpace">
+<section class="calPanel">
+  <div class="calRow"><h2>手眼标定</h2><span class="calTag">眼在手上</span><span class="spacer"></span><button id="newBatch" class="btn">新建一组</button></div>
+  <div class="boardSettings">
+    <strong>ChArUco · 5 × 7</strong><small>DICT_5X5_1000</small>
+    <label>方格边长 <input id="squareMM" type="number" step="0.1" min="0.1" value="20"> mm</label>
+    <label>标记边长 <input id="markerMM" type="number" step="0.1" min="0.1" value="15"> mm</label>
+  </div>
+  <p><button type="button" class="btn" data-open-jog>实机调整姿态</button> 固定标定板，停稳后拍照。绕两个不同轴倾斜，建议采集 10–15 组。</p>
+  <div class="calRow"><h3>采集记录 <span id="nSamples"></span></h3><small>角点 · 重投影误差</small></div>
+  <div id="samples"></div>
+  <div class="calRow calSolve">
+    <button class="btn" id="solveCal" disabled>常规手眼标定</button>
+    <button class="btn blue" id="solveJoint" disabled>手眼与运动学联合标定</button>
+  </div>
+  <div id="resultBox" hidden>
+    <div class="calRow"><h3>相机相对法兰</h3><small>mm / °</small></div>
+    <div id="newPose"></div>
+    <div class="calRow"><input id="camName" maxlength="40" placeholder="输入相机名称" aria-label="相机名称"><button class="btn blue" id="saveCam">保存到相机库</button></div>
+  </div>
+</section>
+<section class="calPanel" id="calPreview">
+  <div class="calRow"><h2 id="viewTitle">实时画面</h2><span id="deviceSN"></span><span class="spacer"></span><button class="btn" id="cameraLink" disabled>连接相机</button></div>
+  <div class="calPhoto"><div id="photoHint">连接 D435i，查看标定板</div><img id="calPhoto" alt="标定画面" hidden><canvas id="corners" hidden></canvas></div>
+  <div class="calRow"><span id="poseSource">等待实测位姿</span><span class="spacer"></span><button id="showLive" class="btn" hidden>返回实时</button><button class="btn blue" id="shoot" disabled><i data-icon="Camera"></i>拍照并记录位姿</button></div>
+  <div id="calQ"></div>
+  <div class="calRow"><h2>相机库</h2><small id="currentCam"></small><button class="btn" id="restoreCam" hidden>恢复普通标定</button></div>
+  <div class="calRow"><select id="camList" aria-label="相机库"></select><button class="btn" id="delCam" disabled>删除</button><button class="btn blue" id="useCam" disabled>应用相机</button></div>
+  <div id="savedPose"></div>
+</section>
+</div>
+<footer><div id="notice"><i data-icon="Info" data-size="15"></i><span id="calMessage" role="status">拍照只记录图像和实测位姿，不发送运动。</span></div><a href="/vision">前往视觉抓取 →</a></footer>
+</div><div hidden>@stage@</div><div id="menu" hidden></div></body></html>

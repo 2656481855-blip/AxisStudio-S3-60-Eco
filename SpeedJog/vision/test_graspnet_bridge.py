@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from graspnet_bridge import Worker, cloud
@@ -48,7 +48,7 @@ class Tests(unittest.TestCase):
         row[0,4:13]=np.eye(3).ravel();row[0,13:16]=[0,0,.5]
         engine=Mock();engine.infer.return_value=(row,{'network_predictions':1})
         worker=Worker(engine_factory=lambda:engine)
-        camera=np.eye(4);worker.camera_frame=lambda q:camera
+        camera=np.eye(4);worker.camera_frame=lambda q,override=None:camera
         worker.config['table_and_workspace'].update(table_z_avg_m=10,max_object_z_m=-10,x_min_m=1,x_max_m=2,y_min_m=1,y_max_m=2)
         tcp=np.eye(4);tcp[2,3]=.5
         accepted=dict(score=.9,width_m=.03,depth_m=.01,tcp_grasp={'matrix':tcp.tolist()})
@@ -60,11 +60,13 @@ class Tests(unittest.TestCase):
             mask=np.zeros((4,4),dtype=bool);mask[:2]=True
             np.save(directory/'mask.npy',mask)
             (directory/'meta.json').write_text(json.dumps(dict(intrinsics=dict(fx=100,fy=100,ppx=2,ppy=2))))
-            result=worker.infer(dict(capture_dir=temp,q_rad=[0.]*6,mask_path=str(directory/'mask.npy')))
+            result=worker.infer(dict(capture_dir=temp,q_rad=[0.]*6,mask_path=str(directory/'mask.npy'),max_opening_mm=82.5))
+            self.assertEqual(engine.infer.call_args.kwargs['max_width_m'],.0825)
             self.assertEqual(result['engine'],'GraspNet')
             self.assertEqual(len(result['candidates']),1)
             self.assertTrue((directory/'grasps.jpg').is_file())
             args=worker.core.adapt_graspnet_candidates.call_args.args
+            self.assertEqual(args[3]['gripper_z_efg_c50']['max_width_m'],.0825)
             np.testing.assert_equal(args[0],row)
             np.testing.assert_equal(args[1],camera)
             self.assertEqual(result['candidates'][0]['tcp_grasp']['matrix'],tcp.tolist())
@@ -88,6 +90,46 @@ class Tests(unittest.TestCase):
         row=np.array([[.9,.02,.02,.01,*raw.ravel(),.35,.4,.2,-1.]])
         candidates,_=worker.core.adapt_graspnet_candidates(row,np.eye(4),worker.tcp,worker.candidate_config())
         np.testing.assert_allclose(np.array(candidates[0]['tcp_grasp']['matrix'])[:3,:3],rotation)
+
+    def test_fused_base_cloud_is_transformed_back_to_main_camera(self):
+        row=np.zeros((1,17));row[0,0:4]=[.9,.03,.02,.01]
+        row[0,4:13]=np.eye(3).ravel();row[0,13:16]=[0,0,.5]
+        engine=Mock();engine.infer.return_value=(row,{'network_predictions':1})
+        worker=Worker(engine_factory=lambda:engine)
+        base=np.eye(4);base[:3,:3]=np.array([[0,-1,0],[1,0,0],[0,0,1]],float);base[:3,3]=[.1,-.2,.3]
+        worker.camera_frame=lambda q,override=None:base
+        worker.config['table_and_workspace'].update(table_z_avg_m=10,max_object_z_m=-10,x_min_m=1,x_max_m=2,y_min_m=1,y_max_m=2)
+        tcp=np.eye(4);tcp[2,3]=.5
+        accepted=dict(score=.9,width_m=.03,depth_m=.01,tcp_grasp={'matrix':tcp.tolist()})
+        with tempfile.TemporaryDirectory() as temp:
+            directory=Path(temp)
+            np.save(directory/'rgb.npy',np.zeros((4,4,3),dtype=np.uint8))
+            np.save(directory/'depth.npy',np.full((4,4),.5,dtype=np.float32))
+            mask=np.zeros((4,4),dtype=bool);mask[:2]=True
+            np.save(directory/'mask.npy',mask)
+            (directory/'meta.json').write_text(json.dumps(dict(intrinsics=dict(fx=100,fy=100,ppx=2,ppy=2))))
+            fused=np.array([[.5,.6,.7],[.8,-.1,.2],[.3,.4,.5],[.9,.1,.2]],np.float32)
+            colors=np.array([[10,20,30],[40,50,60],[70,80,90],[1,2,3]],np.uint8)
+            target=np.array([True,False,True,False])
+            np.savez(directory/'fused.npz',points_base=fused,colors=colors,target=target)
+            with patch.object(worker.core,'adapt_graspnet_candidates',return_value=([accepted],{'accepted':1})) as adapt:
+                result=worker.infer(dict(capture_dir=temp,q_rad=[0.]*6,mask_path=str(directory/'mask.npy'),
+                                         multiview_path=str(directory/'fused.npz')))
+            target_pts,target_cols,scene=engine.infer.call_args.args
+            inv=np.linalg.inv(base)
+            expected=(fused.astype(np.float64)@inv[:3,:3].T+inv[:3,3]).astype(np.float32)
+            np.testing.assert_allclose(scene,expected,atol=1e-5)
+            np.testing.assert_allclose(target_pts,expected[target],atol=1e-5)
+            np.testing.assert_array_equal(target_cols,colors[target])
+            self.assertIs(adapt.call_args.args[1],base,'the main base_from_camera is used for the single adapter pass')
+            self.assertTrue(result['stats']['multiview'])
+            self.assertEqual(result['candidates'][0]['tcp_grasp']['matrix'],tcp.tolist())
+            self.assertEqual(result['engine'],'GraspNet')
+            # A mismatched fused payload is rejected instead of silently using two points.
+            np.savez(directory/'bad.npz',points_base=fused,colors=colors[:2],target=target)
+            with self.assertRaisesRegex(ValueError,'颜色或目标'):
+                worker.infer(dict(capture_dir=temp,q_rad=[0.]*6,mask_path=str(directory/'mask.npy'),
+                                  multiview_path=str(directory/'bad.npz')))
 
 
 if __name__=='__main__':unittest.main()

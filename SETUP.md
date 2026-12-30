@@ -1,10 +1,12 @@
 # AxisStudio 部署与验证
 
+**仅更换 Windows 上位机且沿用已有工控机**时，按 [换机交接指南](HANDOFF.md) 恢复现场参数。第 2 节的通用编译只适用于独立构建目录，不要覆盖已恢复的 `SpeedJog/bin`。
+
 工作台在 Windows，D435i 接在 Windows 端。视觉推理和规划用同机的 Ubuntu-24.04 WSL。控制器只部署到匹配的 Linux x86-64 工控机。若只需检查代码，运行 [README](README.md) 的离线测试即可。
 
 ## 1. Windows 工作站
 
-请把仓库放在 Windows 本地盘，使用获授权的账号从 [v1.0.0-curobo](https://github.com/2656481855-blip/AxisStudio-S3-60-Eco/releases/tag/v1.0.0-curobo) 下载下面三项到仓库的 `.model-tools/checkpoints`。Git 克隆和源码 ZIP 不含这些附件。
+请把仓库放在 Windows 本地盘，从 [v1.0.0-curobo](https://github.com/2656481855-blip/AxisStudio-S3-60-Eco/releases/tag/v1.0.0-curobo) 下载下面三项到仓库的 `.model-tools/checkpoints`。可按 [交接指南](HANDOFF.md) 匿名下载。Git 克隆和源码 ZIP 不含这些附件。
 
 | 原始文件名 | 模型 | 字节 |
 | --- | --- | ---: |
@@ -34,6 +36,12 @@ $python = ".\.venv-sam2-gpu\Scripts\python.exe"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\SpeedJog\web\Start-SpeedJog.ps1 -CheckOnly
 ```
 
+### 视觉标定与相机库
+
+运行网页的 Windows Python 也需安装标定依赖，使用同一解释器运行 `python -m pip install numpy scipy "opencv-python>=4.8"`。打开 `/camera` 连接末端相机，固定 5×7 的 ChArUco 板，字典 DICT_5X5_1000，方格和标记默认 20 / 15 mm，按实测尺寸填写。
+
+在实机示教中调整角度，停稳后回到视觉标定，点击“拍照并记录位姿”。建议绕不同轴采集 10–15 组。点击记录可回看识别角点。“一键计算标定”使用设备彩色流内参和实测法兰位姿，计算相机光学系到 link6 的变换。检查重投影及标定板位置、角度误差，移除异常记录后可重新计算。命名保存后，手动点击“应用相机”才能切换点云、GraspNet 和 HGGD。切换会使旧抓姿和路径失效。相机库和原始记录保存在 `SpeedJog/run/camera_calibration/`，不纳入 Git。“移除”和“新建一组”仅更新采集列表，原始照片仍保存在本机。
+
 ## 2. WSL 本地构建
 
 原环境为 Ubuntu 24.04、Python 3.12、ROS 2 Jazzy、MoveIt 2、NVIDIA CUDA Toolkit 12.8、PyTorch 2.8。先配好 ROS 软件源、驱动和 CUDA。用 `nvidia-smi` 和 `nvcc --version` 核对 GPU 与编译器。在仓库根目录打开 Ubuntu-24.04 的 Bash。
@@ -46,6 +54,7 @@ python3 tools/prepare_wsl.py
   cd ~/ESTUN_ros_ws
   colcon build --packages-select s360eco_description s360eco_moveit --cmake-args -DBUILD_TESTING=OFF
 )
+# 仅全新通用构建。迁移原机已补偿的三个程序时跳过此行。
 bash tools/build_local.sh
 ```
 

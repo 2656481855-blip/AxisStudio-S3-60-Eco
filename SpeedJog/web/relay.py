@@ -10,6 +10,7 @@ import math
 import os
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -30,7 +31,8 @@ from power_control import PowerControl
 from ipc_link import startup_status, runtime_reset_status
 from program_run import ProgramRunMixin, make_plan
 from preflight import validate_segment
-from vision_service import VisionService
+from vision_service import VisionService, ROBOT_FRAME
+from tcp_profile import DEFAULT_OPENING_MM, checked_opening
 
 ADDRESS = ('127.0.0.1', 8786)
 ORIGIN = 'http://127.0.0.1:8786'
@@ -47,7 +49,12 @@ POWER_SSH = SSH[:-1] + [SSH[-1].replace('--session', '--power')]
 RESET_SSH = SSH[:-1] + [SSH[-1].replace('--session', '--reset')]
 GRIPPER_SSH = {command: SSH[:-1] + [SSH[-1].replace('--session', option)]
                for command,option in (('open','--gripper-open'),('close','--gripper-close'))}
+# Reinstalled C50: both the manual and vision clients use physical jaw intent.
+# Keep the remote IPC command and its acknowledgement in controller convention.
+GRIPPER_WIRE_COMMAND = {'open': 'close', 'close': 'open'}
 ASSETS = {
+    '/camera_library.js': (HERE / 'camera_library.js', 'text/javascript'),
+    '/camera_library.css': (HERE / 'camera_library.css', 'text/css'),
     '/vision.js': (HERE / 'vision.js', 'text/javascript'),
     '/vision.css': (HERE / 'vision.css', 'text/css'),
     '/chrome.css': (HERE / 'chrome.css', 'text/css'),
@@ -257,16 +264,26 @@ TOOL_FILE=HERE.parent/'run'/'active_tcp.json'
 
 def checked_tool(data):
     if data is None:return None
-    if (not isinstance(data,dict) or set(data)!={'id','name','tcp_mm'} or
+    if isinstance(data,dict) and set(data)=={'id','max_opening_mm'} and data['id']=='model-gripper':
+        return dict(id='model-gripper',max_opening_mm=checked_opening(data['max_opening_mm']))
+    if (not isinstance(data,dict) or set(data)-{'calibration_id','max_opening_mm'}!={'id','name','tcp_mm'} or
         not isinstance(data['id'],str) or not re.fullmatch(r'tcp-[a-zA-Z0-9_-]{1,64}',data['id']) or
         not isinstance(data['name'],str) or not 1<=len(data['name'].strip())<=32 or
         not data['name'].isprintable() or not isinstance(data['tcp_mm'],list) or len(data['tcp_mm'])!=3 or
         any(type(x) not in (int,float) or not -sys.float_info.max<=x<=sys.float_info.max for x in data['tcp_mm'])):
         raise ValueError('请检查工具名称和法兰坐标 XYZ（mm）')
-    return dict(id=data['id'],name=data['name'].strip(),tcp_mm=list(map(float,data['tcp_mm'])))
+    tool=dict(id=data['id'],name=data['name'].strip(),tcp_mm=list(map(float,data['tcp_mm'])))
+    if 'max_opening_mm' in data:
+        tool['max_opening_mm']=checked_opening(data['max_opening_mm'])
+    if 'calibration_id' in data:
+        key=data['calibration_id']
+        if not isinstance(key,str) or not re.fullmatch(r'[0-9a-f]{20}',key):
+            raise ValueError('工具关联的联合标定编号无效')
+        tool['calibration_id']=key
+    return tool
 
 class Session(PowerControl, PointMoveMixin, ProgramRunMixin, Presses):
-    jog_max_speed = 20
+    jog_max_speed = 40
     validate_segment = staticmethod(validate_segment)
     def __init__(self, spawn=subprocess.Popen, observer=observe, observation=None,
                  reset_run=subprocess.run, gripper_run=subprocess.run, power_run=subprocess.run):
@@ -290,10 +307,14 @@ class Session(PowerControl, PointMoveMixin, ProgramRunMixin, Presses):
         self._fault_message=''
         self.clear_program()
         self.tool=None
+        self.max_opening_mm=DEFAULT_OPENING_MM
         self.tool_m=None
         self.tool_revision=''
 
     def set_tool(self,tool):
+        self.max_opening_mm=(tool or {}).get('max_opening_mm',DEFAULT_OPENING_MM)
+        # The built-in tool keeps the controller's own TCP.
+        if tool and tool['id']=='model-gripper':tool=None
         self.tool=tool
         self.tool_m=None if tool is None else tuple(v/1000. for v in tool['tcp_mm'])
         self.program_planner=partial(make_plan,tool_m=self.tool_m)
@@ -305,6 +326,7 @@ class Session(PowerControl, PointMoveMixin, ProgramRunMixin, Presses):
         tool=checked_tool(body['tool'])
         with vision.lock,self.lock:
             if body['revision']!=self.tool_revision:raise ValueError('当前工具已变化，请刷新页面')
+            # calibration_id records provenance. The flange-frame TCP is independent of camera selection.
             if (vision.state['busy'] or self.power_pending or self.reset_pending or self.gripper_pending
                 or self.owner or self._validating_point or self._held_point or self._held_program):
                 raise ValueError('运动或规划正在进行，请停稳后再切换工具')
@@ -508,22 +530,23 @@ class Session(PowerControl, PointMoveMixin, ProgramRunMixin, Presses):
     def gripper_command(self,generation,command):
         with self.lock:
             if generation!=self.generation:raise ValueError('页面会话已变化，请重新读取状态')
-            if type(command) is not str or command not in GRIPPER_SSH:raise ValueError('只允许张开或闭合')
+            if type(command) is not str or command not in GRIPPER_WIRE_COMMAND:raise ValueError('只允许张开或闭合')
+            wire = GRIPPER_WIRE_COMMAND[command]
             if not self.gripper_ready():raise ValueError('需要新鲜就绪反馈、未锁定且机械臂已停稳')
             self.gripper_pending=True
         try:
             kwargs={'creationflags':subprocess.CREATE_NO_WINDOW} if os.name=='nt' else {}
-            completed=self.gripper_run(GRIPPER_SSH[command],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+            completed=self.gripper_run(GRIPPER_SSH[wire],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL,timeout=10,**kwargs)
             if len(completed.stdout)>4096:raise ValueError('无效夹爪回执')
             result=json.loads(completed.stdout)
             if type(result) is not dict or type(result.get('ok')) is not bool:raise ValueError('无效夹爪回执')
             if completed.returncode!=0 or not result['ok']:
                 raise ValueError(str(result.get('error') or '夹爪指令未确认；不会自动重试'))
-            if (set(result)!={'ok','command','output'} or result['command']!=command or
+            if (set(result)!={'ok','command','output'} or result['command']!=wire or
                 type(result['output']) is not int or not 0<=result['output']<=255):
                 raise ValueError('夹爪回执与请求不匹配；不会自动重试')
-            return result
+            return dict(result, command=command)
         except (subprocess.TimeoutExpired,OSError):
             raise ValueError('夹爪回执未收到；不会自动重试，请核实现场状态')
         finally:
@@ -734,9 +757,9 @@ def page(route='program',profile=None):
     original = (STUDIO / 'index.html').read_text(encoding='utf8')
     brand = original[original.index('<div class="brand">'):original.index('<div class="deviceName">')]
     stage = original[original.index('<main id="stage">'):original.index('</main>')+7]
-    if route not in ('jog','teach','program','points','calibration','vision'):
+    if route not in ('jog','teach','program','points','calibration','camera','vision'):
         raise ValueError('unknown view')
-    template = 'vision.html' if route == 'vision' else 'speedjog.html' if route == 'jog' else 'program.html'
+    template = 'camera_library.html' if route == 'camera' else 'vision.html' if route == 'vision' else 'speedjog.html' if route == 'jog' else 'program.html'
     chrome = (HERE / 'chrome.html').read_text(encoding='utf8').replace('@brand@', brand)
     meta='<meta name="axis-tool" content="'+html.escape(json.dumps(profile))+'">' if profile else ''
     return (HERE / template).read_text(encoding='utf8').replace('@chrome@', chrome).replace(
@@ -787,9 +810,18 @@ class Web(http.server.BaseHTTPRequestHandler):
             self.send_header('Cache-Control','no-store')
             self.end_headers()
             return
-        if self.path in ('/', '/teach', '/points', '/jog', '/program', '/calibration', '/vision'):
+        if self.path in ('/', '/teach', '/points', '/jog', '/program', '/calibration', '/camera', '/vision'):
             s=self.server.session
-            with s.lock:profile=dict(tool=s.tool,revision=s.tool_revision)
+            with s.lock:profile=dict(tool=s.tool,revision=s.tool_revision,max_opening_mm=s.max_opening_mm)
+            if ROBOT_FRAME:
+                profile['robot_offsets_deg']=ROBOT_FRAME['offsets_deg']
+            if self.path=='/calibration':
+                cal=self.server.vision.state['calibration']
+                if ROBOT_FRAME:
+                    profile['joint_calibration']=dict(id='robot-frame',name=ROBOT_FRAME['source'],
+                        vision_offsets_deg=ROBOT_FRAME['offsets_deg'])
+                elif 'vision_offsets_deg' in cal:
+                    profile['joint_calibration']={k:cal[k] for k in ('id','name','vision_offsets_deg')}
             return self.reply(page(self.path[1:] or 'program',profile), mime='text/html')
         if self.path in ASSETS:
             p, mime = ASSETS[self.path]
@@ -798,8 +830,12 @@ class Web(http.server.BaseHTTPRequestHandler):
             if not self.authenticated():return self.reply({},403)
             try:
                 u=urlsplit(self.path)
+                if u.path=='/api/vision/calibration':
+                    return self.reply(self.server.vision.library.view())
+                if u.path=='/api/vision/sample':
+                    return self.reply(self.server.vision.library.image(parse_qs(u.query).get('id',[''])[0]),mime='image/png')
                 if u.path=='/api/vision/state':return self.reply(self.server.vision.view())
-                if u.path=='/api/vision/cloud':return self.reply(self.server.vision.cloud())
+                if u.path=='/api/vision/cloud':return self.reply(self.server.vision.cloud(parse_qs(u.query).get('view',['all'])[0]))
                 if u.path=='/api/vision/image':
                     kind=parse_qs(u.query).get('kind',['live'])[0]
                     return self.reply(self.server.vision.image(kind),mime='image/jpeg')
@@ -892,12 +928,33 @@ class Web(http.server.BaseHTTPRequestHandler):
             self.reply({'error': str(e)}, 409)
 
 
+class WorkbenchServer(http.server.ThreadingHTTPServer):
+    # Windows otherwise allows two independent relays to bind the same port.
+    def server_bind(self):
+        if os.name == 'nt':
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def warm_vision(vision):
+    # Process readiness only. No camera capture, robot session, IK or execution.
+    for name in ('planner', 'hggd', 'grasp', 'camera'):
+        try:
+            status = getattr(vision, name).call('status', timeout=45)
+            print(name, json.dumps(status, ensure_ascii=True), flush=True)
+        except (ValueError, OSError, KeyError) as exc:
+            print(name, ascii(str(exc)), file=sys.stderr, flush=True)
+
+
 def main():
-    with http.server.ThreadingHTTPServer(ADDRESS, Web) as server:
+    with WorkbenchServer(ADDRESS, Web) as server:
         observation = Observation()
         server.session = Session(observation=observation)
         server.session.set_tool(checked_tool(json.loads(TOOL_FILE.read_text(encoding='utf8'))) if TOOL_FILE.exists() else None)
         server.vision = VisionService(server.session)
+        if '--warm-vision' in sys.argv:
+            threading.Thread(target=warm_vision,args=(server.vision,),daemon=True).start()
         if APP['automatic_observe']:
             observation.start()
         if '--open' in sys.argv:

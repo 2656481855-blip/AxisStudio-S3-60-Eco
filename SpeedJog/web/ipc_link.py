@@ -407,9 +407,9 @@ def relay(sock,src=0,dst=1,conflicting=None,point_move=False,program_move=False)
                     if c[5]>1 and c[4]==released:
                         buf.clear();continue
                 elif point:
-                    if (not point_move or c[:3]!=(60,POINT_MAGIC,2) or not 1<=c[3]<=20 or
+                    if (not point_move or c[:3]!=(60,POINT_MAGIC,2) or not 1<=c[3]<=40 or
                         not c[4] or not c[5] or
-                        any(abs(v)>=limit for v,limit in zip(c[7:],(2497000,2497000,1997000,2497000,2497000,2497000)))):
+                        any(abs(v)>=limit for v,limit in zip(c[7:],(2000000000,)*6))):
                         return
                     # A final heartbeat can race the controller's own arrival
                     # at the point. It cannot turn into another start or cause

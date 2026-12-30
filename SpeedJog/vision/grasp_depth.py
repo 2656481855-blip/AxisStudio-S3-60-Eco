@@ -7,6 +7,17 @@ import numpy as np
 TIP_HALF = np.array([.00925, .0505])
 
 
+def contact_margin(profile):
+    return .006+profile['noise'] if profile else .005
+
+
+def model_surface(boxes, point, rotation):
+    """Highest model surface under the open fingers, including overhang."""
+    reach = np.abs(rotation[:2,:2]) @ TIP_HALF
+    return max((float(center[2]+half[2]) for center, half in boxes
+                if np.all(np.abs(point[:2]-center[:2]) <= half[:2]+reach)), default=None)
+
+
 def _support(points):
     """Fit z = ax + by + c in coordinates centred on the proposed grasp XY."""
     if len(points) < 24:
@@ -45,9 +56,18 @@ def _support(points):
     return coeff, float(np.percentile(error[keep], 90))
 
 
+def contact(candidate):
+    """Undo the reference adapter's translation along its ORIGINAL approach axis."""
+    pose = np.asarray(candidate['tcp_grasp']['matrix'], dtype=float)
+    depth = float(candidate.get('approach_m', candidate.get('depth_m', 0.)))
+    if pose.shape != (4,4) or not np.isfinite(pose).all() or not math.isfinite(depth):
+        raise ValueError('抓姿中心或深度无效')
+    return pose[:3,3] - pose[:3,2]*depth, depth
+
+
 def _estimate(candidate, target, background):
     pose = np.asarray(candidate['tcp_grasp']['matrix'], dtype=float)
-    center = pose[:3, 3]
+    center, _ = contact(candidate)
     xy = center[:2]
     rel = background[:, :2]-xy
     r2 = np.sum(rel*rel, axis=1)
@@ -82,12 +102,17 @@ def annotate(candidates, depth, mask, intrinsics, base_camera):
     points = np.column_stack(((x-cx)*z/fx, (y-cy)*z/fy, z))
     points = points @ base_camera[:3, :3].T + base_camera[:3, 3]
     labels = mask[y, x].astype(bool)
+    annotate_cloud(candidates, points, labels)
+
+
+def annotate_cloud(candidates, points, labels):
+    """Use the same base-frame geometry as the multi-view grasp estimate."""
     target, background = points[labels], points[~labels]
     for candidate in candidates:
         candidate['depth_profile'] = _estimate(candidate, target, background)
 
 
-def clearance(profile, position, rotation, nominal_table=None):
+def clearance(profile, position, rotation):
     """Vertical gap at the lowest open fingertip edge, including slope and tilt."""
     a, b = profile['slope']
     dx, dy = position[:2]-profile['xy']
@@ -96,57 +121,125 @@ def clearance(profile, position, rotation, nominal_table=None):
     normal = np.array([-a, -b, 1.])
     projected = normal @ rotation
     drop = np.abs(projected[:2]) @ TIP_HALF
-    gap = float(position[2]-profile['table']-a*dx-b*dy-drop)
-    if nominal_table is not None:
-        flat_drop = np.abs(rotation[2,:2]) @ TIP_HALF
-        gap = min(gap, float(position[2]-nominal_table-flat_drop))
-    return gap
+    return float(position[2]-profile['table']-a*dx-b*dy-drop)
 
 
-def options(candidate, rotation, nominal_table):
-    """Try the fitted contact first, then retract along tool Z only if necessary."""
-    raw = np.asarray(candidate['tcp_grasp']['xyz_m'], dtype=float)
-    profile = candidate.get('depth_profile')
-    if not profile:
-        yield raw, dict(mode='original')
-        return
-    top = profile.get('height')
-    table = profile['table']
-    # Positive travel follows tool +Z. A tilted tool changes base XY and Z
-    # together, so intersect its ray separately with each support plane.
+def finger_offset(tool_m):
+    """TCP to the CAD fingertip midpoint, expressed in flange axes."""
+    if tool_m is None:
+        return np.zeros(3)
+    from tcp_profile import physical_tip
+    return np.asarray(physical_tip()) - np.asarray(tool_m)
+
+
+def target(candidate, rotation, *, use_prediction=False, tip_delta=None):
+    """Compute one object-relative goal independently of the static model."""
+    center, predicted = contact(candidate)
     axis = rotation[:, 2]
-    down = -float(axis[2])
-    closing = down + float(np.dot(profile['slope'], axis[:2]))
-    if min(down, closing) <= 1e-6:
-        yield raw, dict(mode='original')
-        return
-    margin = .006+profile['noise']
-    maximum = (clearance(profile,raw,rotation)-margin)/closing
-    if nominal_table is not None:
-        flat_drop = np.abs(rotation[2,:2]) @ TIP_HALF
-        maximum = min(maximum, (raw[2]-nominal_table-flat_drop-margin)/down)
-    fallback = min(0., maximum)
-    choices = []
-    if top is not None:
-        surface = (raw[2]-table-top)/closing
-        travel = min(maximum, surface+min(.60*top/closing, .060))
-        choices.append((travel, 'fitted'))
-    if not choices or abs(choices[0][0]-fallback)>1e-7:
-        choices.append((fallback, 'raised' if fallback<0 else 'original'))
-    for travel, mode in choices:
-        point = raw + axis*travel
-        yield point, dict(mode=mode, delta_mm=round(float(travel)*1000, 1),
-                          height_mm=round(top*1000, 1) if top is not None else None,
-                          insertion_mm=round(float(travel-surface)*1000, 1) if top is not None else None,
-                          clearance_mm=round(clearance(profile, point, rotation, nominal_table)*1000, 1),
-                          table_mm=round(table*1000, 1), slope_deg=profile['slope_deg'],
-                          table_delta_mm=round((table-nominal_table)*1000, 1) if nominal_table is not None else None)
+    profile = candidate.get('depth_profile')
+    fit = dict(mode='original', contact_mm=(center*1000).tolist())
+    travel = predicted
+    if profile:
+        slope = np.asarray(profile['slope'], dtype=float)
+        table = profile['table'] + float(slope @ (center[:2]-profile['xy']))
+        top = profile.get('height')
+        closing = -float(axis[2]) + float(slope @ axis[:2])
+        if not all(map(math.isfinite, (closing, table, profile['noise']))) or profile['noise'] < 0:
+            raise ValueError('局部支撑面数据无效')
+        fit.update(table_mm=round(table*1000, 1),
+                   slope_deg=round(math.degrees(math.atan(np.linalg.norm(slope))), 1))
+        if top is not None:
+            if not math.isfinite(top) or top <= 0 or closing <= 1.e-6 or axis[2] >= 0:
+                raise ValueError('无法沿抓取方向确定物面深度')
+            # Only the observed support may shorten insertion, and only
+            # while the fingertips can still enter below the object top.
+            insertion = min(.60*top/closing, .060)
+            surface = (center[2]-table-top)/closing
+            fingers = center if tip_delta is None else center + rotation @ tip_delta
+            available = (clearance(profile,fingers,rotation)-contact_margin(profile))/closing - surface
+            if use_prediction:
+                insertion = predicted - surface
+            elif 1.e-9 < available < insertion:
+                insertion = available - 1.e-9
+            travel = predicted if use_prediction else surface + insertion
+            fit.update(mode='prediction' if use_prediction else 'fitted', height_mm=round(top*1000, 1),
+                       insertion_mm=round(insertion*1000, 1))
+    point = center + axis*travel
+    fit.update(delta_mm=round(float(travel-predicted)*1000, 1), target_mm=(point*1000).tolist())
+    return point, fit
 
 
-def near_table(profile, tcp, nominal_table=None):
-    if not profile:
-        return False
+def check_target(profile, point, rotation, model_table, fit, tip_delta=None):
+    """Evaluate independent clearances at the proposed pose, before IK."""
+    if not np.isfinite(point).all():
+        return '视觉目标无效'
+    gaps = []
+    fingers = point if tip_delta is None else point + rotation @ tip_delta
+    fit['finger_center_mm'] = (fingers*1000).tolist()
+    if profile:
+        gaps.append(clearance(profile, fingers, rotation))
+        fit['visual_clearance_mm'] = round(gaps[-1]*1000, 1)
+    if model_table is not None:
+        gaps.append(float(point[2]-model_table-np.abs(rotation[2,:2]) @ TIP_HALF))
+        fit['model_clearance_mm'] = round(gaps[-1]*1000, 1)
+        fit['model_table_mm'] = round(model_table*1000, 1)
+        if profile:
+            fit['table_delta_mm'] = round((profile['table']-model_table)*1000, 1)
+    if not gaps:
+        return None
+    fit['clearance_mm'] = round(min(gaps)*1000, 1)
+    margin = contact_margin(profile)
+    fit['required_clearance_mm'] = round(margin*1000, 2)
+    if not all(map(math.isfinite, gaps)):
+        return '支撑面间隙无效'
+    if profile and gaps[0] < margin:
+        return f'视觉目标与实测支撑面间隙不足（预计 {gaps[0]*1000:.2f} mm，需要 {margin*1000:.2f} mm）'
+    if model_table is not None and gaps[-1] < margin:
+        observed = f"视觉桌面 Z {fit['table_mm']:.1f} mm，" if profile else ''
+        return (f"碰撞模型中 TCP 包络间隙 {gaps[-1]*1000:.2f} mm，需要 {margin*1000:.2f} mm。"
+                f"{observed}模型表面 Z {model_table*1000:.1f} mm，目标 TCP Z {point[2]*1000:.1f} mm。")
+    return None
+
+
+def target_options(candidate, rotation, boxes, tip_delta=None):
+    """Distinct valid depths on one contact ray, or the original diagnostic if none fit."""
+    profile = candidate.get('depth_profile')
+    def evaluate(use_prediction):
+        point, fit = target(candidate, rotation, use_prediction=use_prediction,tip_delta=tip_delta)
+        table = model_surface(boxes, point, rotation)
+        return point, fit, check_target(profile, point, rotation, table, fit,tip_delta)
+
+    point, fit, conflict = evaluate(False)
+    primary = (point, fit, conflict)
+    if fit['mode'] != 'fitted':
+        return [primary]
+    options = [] if conflict else [primary]
+    predicted = contact(candidate)[1]
+    if predicted > 0:
+        # Reuse the prediction on the same contact ray. Never clamp Z to a
+        # model surface or accept a fallback above the observed object.
+        raw, original, error = evaluate(True)
+        if (not error and original['insertion_mm'] > 0 and
+                (conflict or np.linalg.norm(raw-point) > 1.e-6)):
+            original['fitted_target_mm'] = fit['target_mm']
+            original['fitted_insertion_mm'] = fit['insertion_mm']
+            original['prediction_mm'] = round(predicted*1000, 2)
+            options.append((raw, original, None))
+    return options or [primary]
+
+
+def resolve_target(candidate, rotation, boxes, tip_delta=None):
+    """Single preview point. The motion planner compares every valid depth."""
+    return target_options(candidate, rotation, boxes, tip_delta)[0]
+
+
+def in_observation(profile, position):
+    return bool(profile) and np.linalg.norm(position[:2]-profile['xy']) <= .105
+
+
+def near_table(profile, tcp, tip_delta=None):
     pos = tcp[:3, 3]
-    # Local fit only applies in the measured neighbourhood.
-    return (np.linalg.norm(pos[:2]-profile['xy']) <= .105 and
-            clearance(profile, pos, tcp[:3, :3], nominal_table) < .005+profile['noise'])
+    if tip_delta is not None:
+        pos = pos + tcp[:3,:3] @ tip_delta
+    return (in_observation(profile, pos) and
+            clearance(profile, pos, tcp[:3, :3]) < .005+profile['noise'])

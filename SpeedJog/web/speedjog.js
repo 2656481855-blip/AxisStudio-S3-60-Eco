@@ -15,8 +15,8 @@ function rate(){
   const cart=state.mode==='cart';
   $('#rate').textContent=(cart?state.speed*2+' mm/s · ':'')+state.speed+'°/s';
   $('#speedMin').textContent=cart?'2 mm/s · 1°/s':'1°/s';
-  $('#speedMax').textContent=cart?'40 mm/s · 20°/s':'20°/s';
-  $('#speedTip').textContent=cart?'实际受关节约束':'上限 20°/s';
+  $('#speedMax').textContent=cart?'80 mm/s · 40°/s':'40°/s';
+  $('#speedTip').textContent=cart?'实际受关节约束':'上限 40°/s';
 }
 function drawPanel(){
   $('#modes').innerHTML=segments('mode',[['joint','关节点动'],['cart','TCP 点动']],state.mode);

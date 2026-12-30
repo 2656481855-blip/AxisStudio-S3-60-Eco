@@ -7,7 +7,7 @@
 #include <cstdio>
 
 namespace {
-constexpr double max_rate=20.*jog::pi/180.;
+constexpr double max_rate=jog::joint_rate*jog::max_speed;
 constexpr std::array<std::int32_t,6> start={-101653,-134458,-20473,-184940,196615,-311501};
 using Counts=std::array<std::int32_t,6>;
 struct Rig {
@@ -74,11 +74,11 @@ Counts offset(int n){Counts c{};c[0]=n;return c;}
 int main(){
     using jog::Frame;using jog::State;using jog::Reason;
     assert(std::abs(jog::joint_rate*jog::max_speed-max_rate)<1e-15);
-    assert(jog::accel==.20&&jog::jog_decel==.80&&jog::silence==120000);
+    assert(jog::accel==.40&&jog::jog_decel==.80&&jog::silence==120000);
     int joint_cases=0,tcp_cases=0;
     for(int axis=0;axis<6;++axis)for(int sign:{-1,1})for(int speed:{1,10,20}){
         Rig r(axis==1&&sign==1&&speed==20);r.begin(Frame::Joint,axis,sign,speed);r.run(speed==20?1750:1000);
-        const double expected=sign*max_rate*speed/20.;
+        const double expected=sign*jog::joint_rate*speed;
         assert(std::abs(r.out.state.velocity(axis)-expected)<1e-12);
         for(int j=0;j<6;++j)if(j!=axis)assert(r.out.state.velocity(j)==0.);
         if(axis==0&&speed==10){
@@ -105,7 +105,7 @@ int main(){
         assert(sign*chosen.dot(direction)>1e-10);
         assert(chosen.cross(direction).norm()<1e-10&&other.norm()<1e-10);
         assert(twist.head<3>().norm()<=.002*speed+1e-12);
-        assert(twist.tail<3>().norm()<=max_rate*speed/20.+1e-12);
+        assert(twist.tail<3>().norm()<=jog::joint_rate*speed+1e-12);
         r.run(300);
         assert((r.out.state.target-initial).cwiseAbs().maxCoeff()>1e-5);
         r.release();for(int i=0;i<20;++i)r.tick();
@@ -155,7 +155,7 @@ int main(){
     }
     {
         Rig r;r.begin(Frame::Joint,5,1,20);r.run(1750);r.renew();
-        assert(std::abs(r.out.state.velocity(5)-max_rate)<1e-12);
+        assert(std::abs(r.out.state.velocity(5)-jog::joint_rate*20.)<1e-12);
         const auto last_heartbeat=r.held.issued;
         while(r.out.state.state==State::Moving){
             r.tick();
@@ -169,5 +169,5 @@ int main(){
         for(int i=0;i<20;++i)r.tick();
         assert(r.out.state.state==State::Fault&&r.out.state.reason==Reason::Timeout);
     }
-    std::printf("PASS TCP speed: %d joint cases at <=20 deg/s, %d Base/Tool direction cases, 437 ms maximum-speed brake, unchanged 120 ms heartbeat/Following, 4-count stability window, 500 ms convergence and 2001 ms settle fault\n",joint_cases,tcp_cases);
+    std::printf("PASS TCP speed: cap %d deg/s, %d joint cases at <=20 deg/s, %d Base/Tool direction cases, 437 ms 20 deg/s brake, unchanged 120 ms heartbeat/Following, 4-count stability window, 500 ms convergence and 2001 ms settle fault\n",jog::max_speed,joint_cases,tcp_cases);
 }

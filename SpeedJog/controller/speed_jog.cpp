@@ -238,6 +238,26 @@ bool service_reset(const std::int32_t *actual,const std::int32_t *previous,
 
 void speed_jog_stop_request(){lock_motion();}
 
+bool speed_jog_idle_before_gap(std::uint64_t sample){
+    return last_tick&&sample>last_tick&&sample-last_tick<=3000&&
+        io_sample_ready&&io_target_aligned&&stable_since&&last_tick>=stable_since&&
+        last_tick-stable_since>=100000&&!motion_locked()&&!reset_pending(control.load())&&
+        (reported_state==int(jog::State::Idle)||(!active&&reported_state==int(jog::State::Sync)));
+}
+
+void speed_jog_drop_idle_session(){
+    // Revoke even an unconsumed start/upload. A session that has previously
+    // moved must not survive the gap or be treated as currently moving.
+    if(active&&reported_state==int(jog::State::Idle))retire(active);
+}
+
+bool speed_jog_idle_unchanged(const std::int32_t actual[6],const std::int32_t previous[6]){
+    // Unready ticks reset stable_since, but leave the last good anchor intact.
+    const auto q=jog::measured_radians(actual);
+    return (q-stable_anchor).cwiseAbs().maxCoeff()<=.000025&&
+           (q-jog::measured_radians(previous)).cwiseAbs().maxCoeff()<=.0001;
+}
+
 void speed_jog_restore_lock(int reason){
     lock_motion();reported_state=int(jog::State::Fault);reported_reason=reason;
     stable_since=0;

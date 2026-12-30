@@ -145,18 +145,17 @@ class WorkerTest(unittest.TestCase):
 
     def test_display_cloud_is_dense_deterministic_and_covers_columns_without_stripes(self):
         result = self.command("cloud")
-        self.assertEqual(result["count"], 60000)
+        self.assertEqual(result["count"], 150000)
         cloud = json.loads(self.worker.path(result["path"]).read_text(encoding="utf-8"))
         xyz = np.asarray(cloud["xyz"])
         x = np.rint(xyz[:, 0] / xyz[:, 2] * 600 + 320).astype(int)
         y = np.rint(xyz[:, 1] / xyz[:, 2] * 600 + 240).astype(int)
-        self.assertEqual(len(np.unique(y * WIDTH + x)), 60000)
+        self.assertEqual(len(np.unique(y * WIDTH + x)), CLOUD_DISPLAY_MAX_POINTS)
         self.assertTrue(((x >= 0) & (x < WIDTH) & (y >= 0) & (y < HEIGHT)).all())
-        # The previous flattened linspace sampler leaves 85 entirely empty
-        # columns for this 640x480 plane and 60000-point budget.
+        # Check column coverage relative to the current display budget.
         columns = np.bincount(x, minlength=WIDTH)
-        self.assertGreater(int(columns.min()), 40)
-        self.assertLess(int(columns.max()), 150)
+        self.assertGreater(int(columns.min()), columns.mean()*.5)
+        self.assertLess(int(columns.max()), columns.mean()*1.5)
         self.assertFalse(any(cloud["target"]))
         repeat = self.command("cloud")
         self.assertEqual(json.loads(self.worker.path(repeat["path"]).read_text(encoding="utf-8")), cloud)
@@ -181,12 +180,12 @@ class WorkerTest(unittest.TestCase):
         xyz = np.asarray(cloud["xyz"])
         px = np.rint(xyz[:, 0] / xyz[:, 2] * 600 + 320).astype(int)
         py = np.rint(xyz[:, 1] / xyz[:, 2] * 600 + 240).astype(int)
-        self.assertEqual(len(xyz), 60000)
+        self.assertEqual(len(xyz), CLOUD_DISPLAY_MAX_POINTS)
         np.testing.assert_array_equal(np.asarray(cloud["rgb"]), self.camera.rgb[py, px])
         np.testing.assert_allclose(xyz[:, 2], self.camera.depth[py, px], rtol=0, atol=1e-7)
         target = np.load(self.worker.path(selected["mask"]), allow_pickle=False)
         np.testing.assert_array_equal(np.asarray(cloud["target"]), target[py, px])
-        self.assertEqual(sum(cloud["target"]), 20000)
+        self.assertEqual(sum(cloud["target"]), int(np.count_nonzero(target & (self.camera.depth>0))))
         self.assertTrue(np.isfinite(xyz).all() and (xyz[:, 2] > 0).all())
         self.assertEqual(self.command("cloud", max_points=1)["count"], 1)
         for name, contents in original.items():

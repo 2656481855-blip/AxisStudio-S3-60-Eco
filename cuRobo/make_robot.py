@@ -5,6 +5,9 @@ import hashlib, json
 import numpy as np
 import trimesh, yaml
 from scipy.spatial.transform import Rotation
+from geometry import matrix, LIMITS
+
+BUFFER=.001
 
 W=Path.home()/'ESTUN_ros_ws'
 SRC=W/'src/s360eco_description'
@@ -53,25 +56,58 @@ def cover(mesh,capacity,sweep,base=False):
         return [dict(center=np.round(v,7).tolist(),radius=round(float(r)+.0001,7)) for r,v,_ in parts]
     return output,split
 
+def wrist_sweep(t):
+    # Only J4 and J5 change the relative transform of link3 and link5.
+    # Express link3 in the J5 frame at zero spin. A full J5 revolution
+    # reduces the nearest centre distance to distance in (radius, z).
+    def joint(n):
+        j=t.find(f"joint[@name='Joint{n}']")
+        assert np.allclose(np.fromstring(j.find('axis').get('xyz'),sep=' '),[0,0,1])
+        return j
+    j4,j5=joint(4),joint(5)
+    limit=j4.find('limit')
+    angles=np.linspace(float(limit.get('lower')),float(limit.get('upper')),251)
+    spin=np.broadcast_to(np.eye(4),(len(angles),4,4)).copy()
+    spin[:,:3,:3]=Rotation.from_euler('z',angles).as_matrix()
+    return np.linalg.inv(matrix(j4.find('origin'))@spin@matrix(j5.find('origin')))
+
+def refine_wrist(sweep,balls,divide):
+    def centres(k):
+        return np.array([x['center'] for x in balls[k]])
+    def rz(x):
+        return np.stack((np.linalg.norm(x[...,:2],axis=-1),x[...,2]),axis=-1)
+    a=rz(centres('link3')@sweep[:,:3,:3].transpose(0,2,1)+sweep[:,None,:3,3])
+    b=rz(centres('link5'))
+    r,s=[np.array([x['radius'] for x in balls[k]])+BUFFER for k in ('link3','link5')]
+    # Split whole triangle groups only. This target controls mesh refinement,
+    # never the acceptance threshold for a planned trajectory.
+    nearest=np.min(np.linalg.norm(a[:,:,None,:]-b,axis=-1),axis=0)
+    for i,j in zip(*np.where(nearest-r[:,None]-s<.003)):
+        # Bound GPU cost near fully folded wrists. Small spheres still
+        # participate in every collision check, including real overlaps.
+        if max(r[i],s[j])<=.015:continue
+        if r[i]>s[j]:divide['link3'].add(i)
+        else:divide['link5'].add(j)
+
 def refine_cover(t,covers,ignore):
+    sweep=wrist_sweep(t)
     # Refine coarse covers around close surfaces at the reference posture.
     # No triangles are dropped and no sphere is shrunk below the enclosing radius.
     tf={'base_link':np.eye(4)}
     for j in t.iter('joint'):
         origin=j.find('origin')
-        m=np.eye(4)
-        m[:3,3]=np.fromstring(origin.get('xyz'),sep=' ')
-        m[:3,:3]=Rotation.from_euler('xyz',np.fromstring(origin.get('rpy'),sep=' ')).as_matrix()
+        m=matrix(origin)
         if j.get('name') in JOINTS:
             m[:3,:3]=m[:3,:3]@Rotation.from_euler('z',DEFAULT[JOINTS.index(j.get('name'))]).as_matrix()
         tf[j.find('child').get('link')]=tf[j.find('parent').get('link')]@m
     for _ in range(20):
         balls={k:fn() for k,(fn,_) in covers.items()}
         divide={k:set() for k in covers}
+        refine_wrist(sweep,balls,divide)
         cloud={}
         for k,parts in balls.items():
             pts=np.array([x['center'] for x in parts])@tf[k][:3,:3].T+tf[k][:3,3]
-            radii=np.array([x['radius'] for x in parts])+.001
+            radii=np.array([x['radius'] for x in parts])+BUFFER
             for i in np.where(pts[:,2]-radii<-.023)[0]:divide[k].add(i)
             for other,(pos,r) in cloud.items():
                 if other in ignore[k] or k in ignore[other]:continue
@@ -103,9 +139,11 @@ def build():
             j.find('origin').set('xyz',' '.join(map(str,tcp['xyz_m'])))
             j.find('origin').set('rpy','0 0 0')
         if name in JOINTS:
-            b=limits[name]; assert b['has_position_limits'] and b['has_velocity_limits']
-            for field,key in [('lower','min_position'),('upper','max_position'),('velocity','max_velocity')]:
-                j.find('limit').set(field,str(b[key]))
+            b=limits[name]; assert b['has_velocity_limits']
+            bound=float(LIMITS[int(name[-1])-1])-.003-1e-9
+            j.find('limit').set('lower',str(-bound))
+            j.find('limit').set('upper',str(bound))
+            j.find('limit').set('velocity',str(b['max_velocity']))
         elif j.get('type')=='prismatic':
             assert name in ('Joint_q','Joint_h1','Joint_h2')
             if name.startswith('Joint_h'):
@@ -136,7 +174,7 @@ def build():
     ET.ElementTree(t).write(OUT/'s360eco.urdf',encoding='utf-8',xml_declaration=True)
     kin=dict(urdf_path=str(OUT/'s360eco.urdf'),asset_root_path=str(SRC),base_link='base_link',
              tool_frames=['link_e'],collision_link_names=list(balls),collision_spheres=balls,
-             collision_sphere_buffer=.001, self_collision_buffer={k:0. for k in balls},
+             collision_sphere_buffer=BUFFER, self_collision_buffer={k:0. for k in balls},
              self_collision_ignore=ignore,mesh_link_names=list(balls),lock_joints=None,
              cspace=dict(joint_names=JOINTS,default_joint_position=DEFAULT,
                          cspace_distance_weight=[1.]*6,null_space_weight=[1.]*6,

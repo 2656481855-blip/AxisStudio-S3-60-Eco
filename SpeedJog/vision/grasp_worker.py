@@ -45,7 +45,7 @@ class Engine:
         self.metadata = dict(checkpoint_sha256=digest(self.checkpoint), torch=torch.__version__,
                              device=torch.cuda.get_device_name(0), collision_model="GraspNet baseline 10mm finger thickness / 60mm finger length")
 
-    def infer(self, target, rgb, scene):
+    def infer(self, target, rgb, scene, *, max_width_m=MAX_WIDTH_M):
         if len(target) == 0:
             raise Rejected("empty_target_depth", "所选目标没有有效深度点，请重新拍摄或调整掩膜")
         rng = np.random.default_rng(0)
@@ -56,7 +56,7 @@ class Engine:
             raw = self.decode(self.net(data))[0].detach().cpu().numpy()
         valid = np.isfinite(raw).all(axis=1) & (raw[:, 0] >= .15) & (raw[:, 1] >= MIN_WIDTH_M)
         reasons = dict(network_predictions=len(raw), rejected_score=int(np.sum(raw[:, 0] < .15)),
-                       raw_width_above_c50=int(np.sum(raw[:, 1] > MAX_WIDTH_M)),
+                       raw_width_above_c50=int(np.sum(raw[:, 1] > max_width_m)),
                        rejected_width=int(np.sum(raw[:, 1] < MIN_WIDTH_M)),
                        rejected_nonfinite=int(np.sum(~np.isfinite(raw).all(axis=1))))
         group = self.Group(np.asarray(raw[valid], dtype=np.float32))
@@ -66,7 +66,7 @@ class Engine:
         reasons.update(rejected_target_section=0, rejected_invalid_grasp=0, width_adaptation_checked=0)
         for original in group.grasp_group_array:
             try:
-                adapted, details = adapt_opening(original, target)
+                adapted, details = adapt_opening(original, target, max_width_m)
             except Rejected as exc:
                 key = "rejected_width" if exc.code == "target_too_wide" else "rejected_target_section" if exc.code == "empty_target_section" else "rejected_invalid_grasp"
                 reasons[key] += 1

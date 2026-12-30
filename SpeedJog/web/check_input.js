@@ -168,9 +168,10 @@ async function rejectedAndExplicitReset(){
 }
 async function sharedHeaderResetOnEveryPage(){
   assert.match(fs.readFileSync(path.join(__dirname,'chrome.html'),'utf8'),/id="observeAgain"/);
-  for(const template of ['program.html','speedjog.html'])
+  for(const template of ['program.html','camera_library.html','vision.html'])
     assert.match(fs.readFileSync(path.join(__dirname,template),'utf8'),/@chrome@/);
-  for(const page of ['jog','program','points','calibration','vision']){
+  assert.match(fs.readFileSync(path.join(__dirname,'speedjog.html'),'utf8'),/url=\/program#jog/);
+  for(const page of ['jog','program','points','calibration','camera','vision']){
     const h=fixture({page,jog:false});
     assert.equal(h.$('#recoverFault').id,'recoverFault','header button was inserted into DOM');
     assert.equal(typeof h.$('#recoverFault').onclick,'function');

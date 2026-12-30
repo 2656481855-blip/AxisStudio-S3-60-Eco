@@ -243,9 +243,35 @@ int main(){
         // reset itself never enters it or revives an earlier token.
         r.warm();assert(!r.writes&&r.wire.press==0);
     }
+    {
+        Rig r;r.warm();r.run(130);
+        assert(speed_jog_idle_before_gap(r.now+1000));
+        r.start();r.run(10);
+        assert(!speed_jog_idle_before_gap(r.now+1000));
+        r.release();r.step();
+        assert(!speed_jog_idle_before_gap(r.now+1000));
+        r.run(300);
+        assert(speed_jog_idle_before_gap(r.now+1000));
+        assert(!speed_jog_idle_before_gap(r.now+3001));
+        const auto before=r.writes;
+        r.start();r.keep=false; // queued start must never survive the gap
+        speed_jog_drop_idle_session();
+        r.communication=r.initialized=false;
+        assert(!r.step()&&!speed_jog_test_locked()&&!speed_jog_test_busy());
+        r.communication=true;
+        assert(speed_jog_idle_unchanged(r.actual,r.previous));
+        r.actual[0]+=1000;assert(!speed_jog_idle_unchanged(r.actual,r.previous));r.actual[0]-=1000;
+        r.previous[1]+=1000;assert(!speed_jog_idle_unchanged(r.actual,r.previous));r.previous[1]-=1000;
+        assert(r.connect());r.run(100);
+        assert(!speed_jog_test_busy()&&!speed_jog_test_locked());
+        r.initialized=true;r.run(130);
+        assert(r.writes==before&&speed_jog_read_status(&sample)&&sample.ready&&!sample.session);
+        r.warm();assert(!r.wire.press&&r.writes==before);
+        speed_jog_stop_request();assert(!speed_jog_idle_before_gap(r.now+1000));
+    }
     for(int failure=0;failure<9;++failure){
         Rig r;r.reject_sync();
-        if(failure==3){r.actual[0]=2000000;r.previous[0]=r.actual[0];}
+        if(failure==3){r.actual[0]=200000000;r.previous[0]=r.actual[0];}
         r.run(failure==1?50:110);
         if(failure==0)r.communication=false;
         if(failure==2)r.previous[0]+=10;
@@ -292,7 +318,7 @@ int main(){
         assert(!speed_jog_test_locked()&&!r.writes);r.io();
     }
     {
-        Rig r;const auto home=r.actual[0];r.actual[0]=r.previous[0]=2000000;
+        Rig r;const auto home=r.actual[0];r.actual[0]=r.previous[0]=200000000;
         assert(r.connect());assert(!r.step(false,false));r.io();r.run(110);
         assert(speed_jog_read_status(&sample)&&!sample.locked&&!sample.session);
         assert(sample.state==int(State::Fault)&&sample.reason==int(Reason::Geometry));
@@ -340,7 +366,7 @@ int main(){
     }
     for(int fault=0;fault<5;++fault){
         Rig r;speed_jog_restore_lock(int(Reason::Following));
-        if(fault==3){r.actual[0]=2000000;r.previous[0]=r.actual[0];}
+        if(fault==3){r.actual[0]=200000000;r.previous[0]=r.actual[0];}
         r.run(fault==1?50:110);
         if(fault==0)r.communication=false;
         if(fault==2)r.previous[0]+=10;
@@ -567,7 +593,7 @@ int main(){
         if(failure==3)r.actual[0]+=1000;
         if(failure==4)r.previous[0]+=1000;
         if(failure==5)speed_jog_stop_request();
-        if(failure==6)r.actual[0]=2000000; // actual geometry failure after motion
+        if(failure==6)r.actual[0]=200000000; // actual geometry failure after motion
         assert(!r.step());assert(speed_jog_test_locked());
         assert(speed_jog_read_status(&sample)&&sample.locked&&!sample.session);
         assert(sample.state==int(State::Fault));

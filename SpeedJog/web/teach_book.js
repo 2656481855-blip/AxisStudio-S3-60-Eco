@@ -2,7 +2,7 @@
 (()=>{
   const key='axis.speedjog.s360eco.program.v1';
   const types=['MoveJ','MoveL','MoveC'];
-  const validQ=q=>Array.isArray(q)&&q.length===6&&q.every((v,i)=>Number.isFinite(v)&&Math.abs(v)<=limits[i]);
+  const validQ=q=>Array.isArray(q)&&q.length===6&&q.every(v=>Number.isFinite(v));
   function validate(d){
     if(!d||d.version!==1||d.model!=='S3-60 Eco'||d.units!=='deg'||!Array.isArray(d.points)||!Array.isArray(d.blocks)||
        d.points.length>500||d.blocks.length>500)throw Error('项目格式无效，最多保存 500 个点和 500 条指令');

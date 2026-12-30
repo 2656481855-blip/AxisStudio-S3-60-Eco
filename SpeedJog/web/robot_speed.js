@@ -3,7 +3,7 @@
 window.AxisSpeed=(()=>{
   const key='axis.speedjog.robot-speed.v1',input=document.querySelector('#robotSpeed'),output=document.querySelector('#robotSpeedValue');
   const listeners=new Set(),owners=new Map();
-  const valid=n=>Number.isInteger(n)&&n>=10&&n<=200&&n%10===0;
+  const valid=n=>Number.isInteger(n)&&n>=10&&n<=400&&n%10===0;
   let percent=100,pending=null;
   try{const n=Number(localStorage.getItem(key));if(valid(n))percent=n}catch{}
   const locked=()=>!!window.AxisLive?.active||!!window.AxisLive?.feed?.busy||[...owners.values()].some(Boolean);

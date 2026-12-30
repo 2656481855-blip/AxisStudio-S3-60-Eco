@@ -8,17 +8,17 @@ from presses import COMMAND
 
 
 POINT_TYPE = 0x4a470102
-LIMITS = (2.5, 2.5, 2., 2.5, 2.5, 2.5)
+LIMITS = (2000., 2000., 2000., 2000., 2000., 2000.)  # wire int32-microrad headroom, not an angle stop
 PLAN_LIFETIME = 30.
 START_TOLERANCE = .0001
 
 
 def _joints(q):
-    # Match the controller's joint margin. Check before and after quantization.
+    # Keep only the wire/int32 representability guard, not a joint angle stop.
     if (type(q) is not list or len(q) != 6 or
             any(type(x) not in (int, float) or not abs(x) < limit-.003
                 for x, limit in zip(q, LIMITS))):
-        raise ValueError('请提供有效的六轴关节角，目标需在关节范围内')
+        raise ValueError('请提供有效的六轴关节角，目标超出可表示范围')
     return tuple(q)
 
 
@@ -62,8 +62,8 @@ class PointMoveMixin:
 
     def plan_point(self, obj):
         if (set(obj) != {'generation', 'target', 'speed'} or
-                type(obj['speed']) is not int or not 1 <= obj['speed'] <= 20):
-            raise ValueError('请指定目标和 1–20°/s 的关节速度')
+                type(obj['speed']) is not int or not 1 <= obj['speed'] <= 40):
+            raise ValueError('请指定目标和 1–40°/s 的关节速度')
         goal = tuple(round(x*1_000_000) for x in _joints(obj['target']))
         target = list(_joints([x/1_000_000 for x in goal]))
         speed = obj['speed']
@@ -80,8 +80,8 @@ class PointMoveMixin:
             distance = _distance(start, target)
             if distance <= START_TOLERANCE:
                 raise ValueError('目标与当前实测位置重合')
-            peak = min(math.radians(speed), math.sqrt(distance*.20))
-            duration = distance/peak + peak/.20
+            peak = min(math.radians(speed), math.sqrt(distance*.40))
+            duration = distance/peak + peak/.40
             if duration > 85.:
                 raise ValueError('预计行程超过单次按住时限，请拆分点位')
             # Planning may take several cycles. Never block feedback or a release.

@@ -27,6 +27,14 @@ window.AxisChrome=(()=>{
   const profile=meta?.startsWith('{')?JSON.parse(meta):null;
   if(profile){
     auth['X-Axis-Tool']=profile.revision;
+    if(profile.robot_offsets_deg){
+      // Common FK basis for setArm(), point previews and the independent jog readout.
+      // Keep robotData immutable for calibration from raw encoder samples.
+      const axis=new THREE.Vector3(0,0,1);
+      profile.robot_offsets_deg.forEach((deg,i)=>{
+        frames['link'+(i+1)].multiply(new THREE.Quaternion().setFromAxisAngle(axis,deg*radians));
+      });
+    }
     if(profile.tool){
       nodes.link_e.position.fromArray(profile.tool.tcp_mm);
       nodes.world.updateMatrixWorld(true);
@@ -34,6 +42,7 @@ window.AxisChrome=(()=>{
       device.textContent+=' · '+profile.tool.name;
       device.title='TCP '+profile.tool.tcp_mm.join(' / ')+' mm';
     }
+    if(profile.robot_offsets_deg)setArm(state.q,state.width);
   }
   async function applyTool(tool){
     const r=await fetch('/api/tool/apply',{method:'POST',cache:'no-store',headers:{...auth,'Content-Type':'application/json'},
@@ -99,7 +108,7 @@ window.AxisChrome=(()=>{
     status.classList.toggle('online',!!fresh&&!fault);
     status.title=recent?(failure.blocked||startup?window.AxisFault.text(feed):feed.message||''):'';
     status.classList.toggle('warn',fault||!!startup||p?.state==='unknown');
-    const occupied=!recent||locked||busy||feed.busy||feed.gripper_pending||feed.reset_pending;
+    const occupied=!recent||locked||busy||window.AxisLive?.active||window.AxisJogPanel?.pending||feed.busy||feed.gripper_pending||feed.reset_pending;
     const inUse=occupied||connected||
       !['error','disconnected'].includes(feed.session)||feed.controller?.session||p?.state==='pending';
     const active=!!feed?.observing;
@@ -176,7 +185,8 @@ window.AxisChrome=(()=>{
       }
       window.AxisLive?.ingest(next);
     },
-    freeze(b){locked=b;refresh()}
+    freeze(b){locked=b;refresh()},
+    get switching(){return !!busy||!!resetConfirm}
   };
 })();
 
@@ -324,6 +334,21 @@ window.AxisLive=(()=>{
         // A final keep can race the real end of the immutable program. Its
         // rejection must not turn an observed normal finish into a fault.
         if(seq>1&&h.kind==='program'&&connected()&&feed.generation===h.generation&&feed.token===h.token&&[1,3,4].includes(feed.state))return;
+        // Some controllers retire the program token before the browser sees
+        // the final idle sample. If this is a late keep for the same program,
+        // wait briefly for the already-arrived idle feedback before deciding.
+        // A genuinely interrupted/non-arrived program still takes the error path.
+        if(seq>1&&h.kind==='program'&&connected()&&feed.generation===h.generation&&h.completion){
+          const late=e.message;
+          if(feed.state===1&&feed.stationary===true&&feed.busy===false&&atGoal(h))return;
+          setTimeout(()=>{
+            if(held!==h)return;
+            if(connected()&&feed.generation===h.generation&&feed.state===1&&
+               feed.stationary===true&&feed.busy===false&&atGoal(h))return;
+            stop(late,'error');
+          },350);
+          return;
+        }
         stop(e.message,'error');
       })
       .finally(()=>{h.pending=false});
@@ -440,8 +465,162 @@ window.AxisLive=(()=>{
   window.addEventListener('keydown',e=>{if(e.key==='Escape'){cancelEpoch++;stop()}});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){cancelEpoch++;stop()}});
   return {ingest,request,ensureSession,hold:begin,runProgram:(e,options)=>begin(e,options,'program'),stop,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
-    fresh,connected,idle,canPress:()=>!held&&!settling&&(idle()||enterable()),
+    fresh,connected,idle,canPress:()=>!window.AxisJogPanel?.pending&&!held&&!settling&&(idle()||enterable()),
     canJog:()=>!held&&(settling?canRepress():idle()||enterable()),
     get active(){return !!held||!!settling},get button(){return held?.button||null},
     get feed(){return feed}};
+})();
+
+// One nonmodal jog panel per page. All pages own their existing feedback loop.
+window.AxisJogPanel=(()=>{
+  let blocked=false,pending=false,drag=null,mode='joint',frame=1,box=null;
+  const live=window.AxisLive,bar=window.AxisChrome;
+  function stop(){if(live.button&&box?.contains(live.button))live.stop('点动已松开，等待停稳')}
+  function mount(){
+    box=document.getElementById('jogFloat');if(!box)return;
+    document.body.append(box);
+    const el=id=>box.querySelector('#'+id),all=s=>[...box.querySelectorAll(s)];
+    const handle=box.querySelector('.jfHandle'),triggers=[...document.querySelectorAll('[data-open-jog]')];
+    const capture=document.getElementById('capture');
+    el('jfRecord').hidden=!capture;
+    const labels=['X','Y','Z','Rx','Ry','Rz'];
+    for(let i=0;i<6;i++){
+      const row=document.createElement('div');row.className='jfAxis';
+      row.innerHTML='<b></b><button data-dir="-1">−</button><output>—</output><button data-dir="1">+</button>';
+      el('jfRows').append(row);
+    }
+    const rows=all('.jfAxis'),axes=all('[data-dir]'),switches=all('.jfSwitch button');
+    const cameraPage=document.documentElement.dataset.page==='camera';
+    const positionKey='axis.jog.panel.xy.v1'+(cameraPage?'.camera':'');
+    let pos=null,lastTrigger=null,lastRender=0,notice='',bad=false;
+    try{const p=JSON.parse(localStorage.getItem(positionKey));if(Number.isFinite(p?.x)&&Number.isFinite(p?.y))pos=p}catch{}
+    function place(x,y){
+      const w=box.offsetWidth,h=box.offsetHeight;
+      const minY=Math.max(0,Math.min(document.querySelector('header').getBoundingClientRect().bottom+4,innerHeight-h-6));
+      pos={x:Math.max(4,Math.min(x,innerWidth-w-6)),y:Math.max(minY,Math.min(y,innerHeight-h-6))};
+      box.style.left=pos.x+'px';box.style.top=pos.y+'px';
+    }
+    function endDrag(){
+      if(!drag)return;
+      const id=drag.id;drag=null;
+      if(handle.hasPointerCapture(id))handle.releasePointerCapture(id);
+      try{localStorage.setItem(positionKey,JSON.stringify(pos))}catch{}
+    }
+    function show(open,trigger){
+      if(!open){stop();endDrag()}
+      box.hidden=!open;
+      for(const b of triggers){b.setAttribute('aria-expanded',String(open));b.setAttribute('aria-controls',box.id)}
+      if(open){
+        lastTrigger=trigger;notice='';bad=false;paint(true);
+        place(pos?.x??(cameraPage?24:innerWidth-box.offsetWidth-24),pos?.y??(document.querySelector('.rail').getBoundingClientRect().bottom+14));
+      }else lastTrigger?.focus({preventScroll:true});
+    }
+    for(const b of triggers)b.onclick=()=>show(box.hidden||!b.classList.contains('openJog'),b);
+    box.querySelector('.jfClose').onclick=()=>show(false);
+    handle.onpointerdown=e=>{
+      if(!e.isPrimary||e.button!==0||e.target.closest('button')||live.active||pending)return;
+      e.preventDefault();handle.setPointerCapture(e.pointerId);
+      drag={id:e.pointerId,dx:e.clientX-pos.x,dy:e.clientY-pos.y};paint(true);
+    };
+    handle.onpointermove=e=>{if(drag?.id===e.pointerId)place(e.clientX-drag.dx,e.clientY-drag.dy)};
+    handle.onlostpointercapture=handle.onpointerup=handle.onpointercancel=endDrag;
+    window.addEventListener('blur',endDrag);
+    window.addEventListener('resize',()=>{if(!box.hidden){stop();endDrag();place(pos.x,pos.y)}});
+    window.addEventListener('popstate',stop);
+    new ResizeObserver(()=>{if(!box.hidden&&pos)place(pos.x,pos.y)}).observe(box);
+    document.addEventListener('click',e=>{if(e.target.closest('.rail a'))stop()},true);
+    // Independent FK: never repurpose a preview model as measured feedback.
+    function pose(q){
+      const m=new THREE.Matrix4(),part=new THREE.Matrix4();
+      for(let i=0;i<=7;i++){
+        const name=i===0?'base_link':i===7?'link_e':'link'+i;
+        part.makeRotationFromQuaternion(frames[name]).setPosition(nodes[name].position);
+        m.multiply(part);
+        if(i>0&&i<=6)m.multiply(part.makeRotationZ(q[i-1]));
+      }
+      const a=new THREE.Euler().setFromRotationMatrix(m,'ZYX');
+      return [...m.elements.slice(12,15),a.x/radians,a.y/radians,a.z/radians];
+    }
+    const available=()=>!box.hidden&&!drag&&!blocked&&!bar.switching&&!pending&&!live.feed?.gripper_pending;
+    const canGrip=()=>available()&&!live.active&&live.fresh()&&live.feed.gripper_ready===true;
+    const put=(node,text)=>{if(node.textContent!==text)node.textContent=text};
+    function report(text,error=false){notice=text;bad=error;paint(true)}
+    function paint(force=false){
+      if(box.hidden)return;
+      const f=live.feed,fresh=live.fresh(),fault=window.AxisFault.info(f),tcp=mode==='tcp';
+      const ok=available()&&live.canJog(),operating=!!live.button&&box.contains(live.button);
+      for(const b of switches){
+        b.disabled=live.active||pending||!!drag;
+        const on=b.dataset.jfMode?mode===b.dataset.jfMode:frame===Number(b.dataset.jfFrame);
+        if(b.getAttribute('aria-pressed')!==String(on))b.setAttribute('aria-pressed',String(on));
+      }
+      el('jfFrame').hidden=!tcp;
+      for(const b of axes)b.disabled=b!==live.button&&!ok;
+      for(const b of all('[data-jf-grip]'))b.disabled=!canGrip();
+      el('jfStop').disabled=!operating;
+      el('jfLeave').disabled=!available()||live.active||!live.connected()||!!f?.busy;
+      el('jfRecord').hidden=!capture||document.documentElement.dataset.page==='calibration';
+      el('jfRecord').disabled=!available()||live.active||!capture||capture.disabled;
+      const status=fault.blocked?fault.title:!fresh?'等待反馈':operating?'点动中':live.active?'操作中':pending?'等待回执':blocked?'任务占用':ok?'可点动':'等待就绪';
+      put(el('jfState'),status);el('jfState').classList.toggle('ready',ok||operating);
+      const message=fault.blocked?window.AxisFault.text(f):!fresh?'等待实测反馈':blocked?'请先结束当前任务或轨迹展示':notice||'拖动标题栏可移动窗口';
+      put(el('jfNote'),message);el('jfNote').classList.toggle('bad',fault.blocked||bad);
+      const now=performance.now();
+      if(!force&&now-lastRender<60&&fresh)return;
+      lastRender=now;
+      put(el('jfSource'),tcp?'实测 TCP · 基座系':'实测关节角');
+      const rate=window.AxisSpeed.joint;
+      put(el('jfRate'),(tcp?rate*2+' mm/s · ':'')+rate+'°/s');
+      const values=fresh?(tcp?pose(f.q):f.q.map(v=>v/radians)):null;
+      rows.forEach((row,i)=>{
+        const axis=tcp?labels[i]:'J'+(i+1);
+        put(row.firstElementChild,axis);
+        put(row.querySelector('output'),values?values[i].toFixed(2)+(tcp&&i<3?' mm':'°'):'—');
+        for(const btn of row.querySelectorAll('button')){
+          const name=axis+(btn.dataset.dir==='1'?' 正向':' 负向');
+          if(btn.getAttribute('aria-label')!==name)btn.setAttribute('aria-label',name);
+        }
+      });
+    }
+    for(const b of switches)b.onclick=()=>{
+      if(live.active||pending)return;
+      if(b.dataset.jfMode)mode=b.dataset.jfMode;else frame=Number(b.dataset.jfFrame);
+      report('');place(pos.x,pos.y);
+    };
+    el('jfRows').oncontextmenu=e=>e.preventDefault();
+    el('jfRows').onpointerdown=e=>{
+      const button=e.target.closest('[data-dir]');
+      if(!button||!available()||!live.canJog())return;
+      const command={frame:mode==='joint'?0:frame,axis:rows.indexOf(button.parentElement),
+        sign:Number(button.dataset.dir),speed:window.AxisSpeed.joint};
+      live.hold(e,{button,command,report});
+    };
+    el('jfStop').onclick=stop;
+    el('jfRecord').onclick=()=>{
+      if(!available()||live.active||!capture||capture.disabled)return;
+      capture.click();report(document.getElementById('message')?.textContent||'');
+    };
+    async function action(e,command){
+      if(!e.isTrusted||!document.hasFocus()||document.hidden||!available()||live.active||e.currentTarget.disabled)return;
+      if(command?!canGrip():!live.connected())return;
+      const generation=live.feed.generation;
+      pending=true;window.AxisSpeed.busy('float',true);report('正在等待回执…');
+      try{
+        if(command){
+          const result=await live.request('/api/gripper',{generation,command},{timeout:12000});
+          if(result.command!==command||!Number.isInteger(result.output)||result.output<0||result.output>255)throw Error('夹爪回执不匹配');
+          report((command==='open'?'张开':'闭合')+'指令已下发');
+        }else{
+          await live.request('/api/session/leave',{generation},{timeout:6000});report('点动已断开，保留实测反馈');
+        }
+      }catch(error){report(error.message,true)}
+      finally{pending=false;window.AxisSpeed.busy('float',false);paint(true)}
+    }
+    el('jfLeave').onclick=e=>action(e);
+    for(const b of all('[data-jf-grip]'))b.onclick=e=>action(e,b.dataset.jfGrip);
+    live.subscribe(()=>paint());window.AxisSpeed.subscribe(()=>paint(true));
+    if(location.hash==='#jog')show(true,triggers[0]);
+  }
+  document.addEventListener('DOMContentLoaded',mount,{once:true});
+  return {block(value){blocked=!!value},stop,get pending(){return pending},get open(){return !!box&&!box.hidden}};
 })();

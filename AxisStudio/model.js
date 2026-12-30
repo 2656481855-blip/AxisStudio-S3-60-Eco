@@ -91,7 +91,7 @@ function fillIcons(root=document){
 }
 
 robotData.link_e.p = [0, 0.4, 258.5];
-const limits = [2.5, 2.5, 2, 2.5, 2.5, 2.5].map(v=>v/radians);
+const limits = [Math.PI, Math.PI, Math.PI, Math.PI, Math.PI, Math.PI].map(v=>v/radians); // gauge span only; no software joint limit
 const state = {q:[0,0,0,0,0,0],width:25,showGrid:true,showAxes:true,trail:false,
     mode:'joint',page:'teach',speed:1,frame:'base',cam:'free',plane:'screen',
     jointStep:.1, linear:.1, angular:.05, method:'step', tcp:{rpy:[0,0,0],offset:[0,0,0]}};
@@ -485,7 +485,7 @@ function inverse(target,seed=state.q){
     const d=solve(G);
     if(!d)break;
     const ratio=Math.min(1,.12/Math.max(1e-8,...d.map(Math.abs)));
-    for(let j=0;j<6;j++)q[j]=clamp(q[j]+d[j]/radians*ratio,-limits[j],limits[j]);
+    for(let j=0;j<6;j++)q[j]+=d[j]/radians*ratio;
   }
   setArm(state.q,state.width);
   return answer;

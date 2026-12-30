@@ -5,8 +5,8 @@
   function joints(q) {
     if (!Array.isArray(q) || q.length !== 6) throw Error('需要六个关节角');
     for (let i = 0; i < 6; i++) {
-      if (!Number.isFinite(q[i]) || Math.abs(q[i]) > limits[i]) {
-        throw Error('J' + (i + 1) + ' 角度无效或超出范围');
+      if (!Number.isFinite(q[i])) {
+        throw Error('J' + (i + 1) + ' 角度无效');
       }
     }
     return q.slice();
@@ -130,7 +130,7 @@
     for (const {type,target,via,speed} of list) {
       try {
         if (!['MoveJ','MoveL','MoveC'].includes(type)) throw Error('未知运动指令');
-        const max = type==='MoveJ' ? 20 : 40;
+      const max = 40;
         if (!Number.isFinite(speed) || speed < 1 || speed > max) {
           throw Error('速度应为 1–'+max+(type==='MoveJ'?' °/s':' mm/s'));
         }

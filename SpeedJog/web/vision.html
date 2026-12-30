@@ -24,6 +24,17 @@
       <button id="cameraDisconnect" class="btn" disabled>断开相机</button>
       <div class="spacer"></div><button id="captureFrame" class="btn blue" disabled>拍摄并冻结</button>
     </div>
+    <div class="visionToolbar multiBar" id="captureModeBar">
+      <span class="multiLabel">采集模式</span>
+      <div class="segments" id="captureMode" aria-label="多视角采集模式"><button data-mode="single" class="selected">单视角</button><button data-mode="dual">双视角</button><button data-mode="triple">三视角</button></div>
+      <div class="spacer"></div><span id="multiProgress" class="multiProgress" aria-live="polite"></span>
+    </div>
+    <div class="visionToolbar multiActions" id="multiActions" hidden>
+      <button id="captureLeft" class="btn" disabled>补拍左侧</button>
+      <button id="captureRight" class="btn" disabled>补拍右侧</button>
+      <button id="autoViews" class="btn" disabled>一键三视角</button>
+      <span id="multiHint" class="multiHint">先拍摄主视角并选择目标，再移动到侧面补拍</span>
+    </div>
     <div class="cameraStage" id="cameraStage">
       <img id="cameraImage" alt="相机画面" hidden draggable="false">
       <canvas id="selectionCanvas" aria-label="在冻结画面中选择目标或添加正负提示点"></canvas>
@@ -35,19 +46,21 @@
       <button id="autoSegment" class="btn" disabled>自动分割</button>
     </div>
     <div class="selectionTools"><span>画面点击</span><div class="segments" id="promptMode"><button data-prompt="select" class="selected">选目标</button><button data-prompt="positive">＋ 补选</button><button data-prompt="negative">− 排除</button></div><button id="clearPrompts" class="textbtn" disabled>清空提示</button><button id="applyPrompts" class="btn" disabled>更新分割</button></div>
-    <div class="visionToolbar"><strong id="maskCount">分割目标</strong><div class="spacer"></div><button id="cancelMerge" class="textbtn" hidden>取消</button><button id="mergeMasks" class="btn" disabled>合并</button></div>
+    <div class="visionToolbar"><strong id="maskCount">分割目标</strong><span id="editViewLabel" class="multiLabel" hidden>编辑视角</span><select id="editView" hidden aria-label="选择要编辑的视角"></select><div class="spacer"></div><button id="cancelMerge" class="textbtn" hidden>取消</button><button id="mergeMasks" class="btn" disabled>合并</button></div>
     <div id="targetList" class="targetList" aria-label="分割目标列表"><p class="muted">拍摄后点击“自动分割”</p></div>
     <div class="targetInfo"><strong id="selectedTarget">未选择目标</strong><span id="targetDepth">目标深度 —</span><span id="frameInfo">等待 RGB-D 数据</span></div>
   </section>
   <section class="visionPanel visionScene" aria-label="点云抓姿与规划">
     <div class="visionHeading"><div><span class="eyebrow">02 / 抓姿与路径</span><h2>三维视图</h2></div><span id="cloudInfo" class="visionBadge">等待点云</span></div>
-    <div class="visionToolbar"><div class="segments" id="sceneMode"><button data-scene="cloud" class="selected">点云与抓姿</button><button data-scene="robot" disabled>机器人轨迹</button></div><div class="spacer"></div><button id="fitCloud" class="btn">适应视图</button></div>
+    <div class="visionToolbar"><div class="segments" id="sceneMode"><button data-scene="cloud" class="selected">点云与抓姿</button><button data-scene="robot" disabled>机器人轨迹</button></div><div class="segments" id="cloudView" aria-label="点云视角" hidden><button data-view="all" class="selected">全部</button><button data-view="main">主</button><button data-view="left">左</button><button data-view="right">右</button></div><div class="spacer"></div><button id="fitCloud" class="btn">适应视图</button></div>
     <div id="visionSceneHost">@stage@<div class="sceneLegend" id="sceneLegend">机器人基座系 · 左键旋转 / 右键平移 / 滚轮缩放</div><div id="cloudPlaceholder" class="cloudPlaceholder">拍摄后显示点云</div></div>
     <div class="trajectoryBar" id="trajectoryBar" hidden><button id="previewPath" class="btn">播放预览</button><input id="pathScrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="轨迹预览时间"><output id="pathTime">0.00 / 0.00 s</output><span>仅模型预览</span></div>
     <div class="candidateHeader"><h3>抓姿候选 <span id="candidateCount">0 / 12</span></h3><select id="graspEngine" aria-label="抓姿估计模型"><option value="GraspNet">SAM + GraspNet</option><option value="HGGD">SAM + HGGD</option></select><button id="predictGrasps" class="btn blue" disabled>生成 GraspNet 抓姿</button></div>
     <div id="graspCandidates" class="graspCandidates"><p class="muted">先选择目标，再生成抓姿</p></div>
     <div class="visionExecution">
       <div class="executionTitle"><strong id="executionTitle">等待选物</strong><span id="calibrationState">等待读取标定</span></div>
+      <label class="verticalOption"><input id="verticalGrasp" type="checkbox" disabled>竖直抓取<span>先到目标正上方，再沿基座 −Z 直线下降</span></label>
+      <p id="contactInfo" hidden></p>
       <div class="visionActions"><button id="planApproach" class="btn" disabled>规划接近</button><button id="executeVision" class="btn blue" disabled>张开并执行接近</button><button id="stopVision" class="btn stop" disabled>停止</button></div>
       <div class="visionActions secondary"><button id="closeGripper" class="btn" disabled>闭合夹爪</button><button id="planLift" class="btn" disabled>确认夹持并规划返回拍照位</button></div>
       <p id="executionDetail">选取目标并生成抓姿后，先规划，再执行。</p>

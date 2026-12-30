@@ -12,8 +12,8 @@
   </div>
   <div class="deviceName"><i data-icon="Bot"></i><strong>S3-60 Eco</strong></div>
   <div class="spacer"></div>
-  <label class="robotSpeed" title="点动、点位与抓取倍率，200% 对应 20°/s 或 40 mm/s，编排程序独立设速">
-    <span>速度</span><input id="robotSpeed" type="range" min="10" max="200" step="10" value="100" aria-label="机器人统一速度倍率"><output id="robotSpeedValue">100%</output>
+  <label class="robotSpeed" title="点动、点位与抓取倍率，400% 对应 40°/s 或 80 mm/s，编排程序独立设速">
+    <span>速度</span><input id="robotSpeed" type="range" min="10" max="400" step="10" value="100" aria-label="机器人统一速度倍率"><output id="robotSpeedValue">100%</output>
   </label>
   <span class="linkState" id="deviceStatus"><i></i><span>实机未连接</span></span>
   <button id="observeAgain" class="headBtn" disabled><i data-icon="Cable" data-size="16"></i><span>连接实测</span></button>
@@ -27,9 +27,10 @@
 <nav class="rail" aria-label="功能栏">
   <div class="toolTabs">
     <a href="/program" data-page="program"><i data-icon="Workflow"></i>程序编排</a>
-    <a href="/jog" data-page="jog"><i data-icon="Joystick"></i>实机示教</a>
+    <button type="button" class="openJog" data-open-jog aria-expanded="false" aria-controls="jogFloat"><i data-icon="Joystick"></i>实机示教</button>
     <a href="/points" data-page="points"><i data-icon="MapPin"></i>点位库</a>
     <a href="/calibration" data-page="calibration"><i data-icon="Crosshair"></i>TCP 标定</a>
+    <a href="/camera" data-page="camera"><i data-icon="Camera"></i>视觉标定</a>
     <a href="/vision" data-page="vision"><i data-icon="ScanLine"></i>视觉抓取</a>
   </div>
   <div class="editTools" role="group" aria-label="程序编辑">
@@ -49,3 +50,20 @@
   </div>
   <div id="machineTools"></div>
 </nav>
+<div id="jogFloat" role="dialog" aria-label="实机示教" hidden>
+  <div class="jfHandle" title="拖动标题栏移动浮窗">
+    <i data-icon="GripVertical" data-size="17"></i><strong>实机示教</strong>
+    <span id="jfState">等待反馈</span>
+    <button type="button" class="jfClose" aria-label="关闭实机示教" title="关闭">×</button>
+  </div>
+  <div class="jfBody">
+    <div class="jfSwitch"><button data-jf-mode="joint">关节点动</button><button data-jf-mode="tcp">TCP 点动</button></div>
+    <div class="jfSwitch" id="jfFrame" hidden><button data-jf-frame="1">基座系</button><button data-jf-frame="2">工具系</button></div>
+    <div class="jfCaption"><span id="jfSource">实测关节角</span><span id="jfRate"></span></div>
+    <div id="jfRows"></div>
+    <div class="jfGrip"><strong>夹爪</strong><button data-jf-grip="open">张开</button><button data-jf-grip="close">闭合</button></div>
+    <div class="jfTools"><button id="jfLeave">断开点动</button><button id="jfRecord">记录实测点</button></div>
+    <div id="jfNote" role="status"></div>
+  </div>
+  <div class="jfFoot"><span>按住移动 · 松开减速</span><button id="jfStop" disabled>停止 <kbd>Esc</kbd></button></div>
+</div>

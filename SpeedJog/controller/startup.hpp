@@ -61,6 +61,8 @@ class Sequence {
     Phase failed_from_=Phase::WaitBus;
     Issue issue_=Issue::None;
     FeedbackDiagnostic feedback_{};
+    std::uint64_t last_idle_gap=0,good_since=0;
+    bool idle_hold=false;
     bool requested_=false;
     bool all_retained=true;
     Step command(std::uint16_t word,bool track=true) const {
@@ -71,6 +73,7 @@ class Sequence {
     Step block(Issue why){
         if(phase_==Phase::Blocked)return {};
         failed_from_=phase_;phase_=Phase::Blocked;issue_=why;
+        idle_hold=false;
         // The cyclic owner cancels only axes with fresh, known non-enabled
         // feedback. An expired sample must not cause a blanket torque drop.
         return {};
@@ -90,6 +93,7 @@ public:
     Phase phase() const{return phase_;}
     Issue issue() const{return issue_;}
     bool confirmed() const{return phase_==Phase::Confirmed;}
+    bool holding_idle() const{return idle_hold;}
     bool requested() const{return requested_;}
     bool recoverable() const {
         return phase_==Phase::Blocked&&failed_from_==Phase::Confirmed&&issue_==Issue::Feedback;
@@ -116,9 +120,14 @@ public:
     // a cold-start, drive, mode or transmission failure remains non-recoverable.
     void observe_running(std::uint64_t sample,std::uint64_t now,bool complete,
                          const std::uint16_t *sw,const std::int8_t *display,
-                         std::uint32_t complete_flags=0){
+                         std::uint32_t complete_flags=0,bool idle_verified=false){
         if(!confirmed())return;
-        if(!complete||sample<=last||now<sample||now-sample>3000||sample-last>3000){
+        const bool timely=sample>last&&now>=sample&&now-sample<=3000&&sample-last<=3000;
+        // A WKC shortfall is never valid input. Quarantine only an isolated
+        // idle sample. Do not change any drive word or clear any fault latch.
+        const bool isolated=!complete&&complete_flags==4&&timely&&idle_verified&&
+            !idle_hold&&(!last_idle_gap||sample-last_idle_gap>=1000000);
+        if(!timely||(!complete&&!isolated)){
             feedback_={now,now>=sample?now-sample:0,sample>=last?sample-last:0,complete_flags};
             block(Issue::Feedback);return;
         }
@@ -126,6 +135,13 @@ public:
         for(unsigned j=0;j<6;++j){
             if(!enabled(sw[j])){block(Issue::Drive);return;}
             if(display[j]!=8){block(Issue::Mode);return;}
+        }
+        if(isolated){
+            last_idle_gap=sample;good_since=0;idle_hold=true;
+        }else if(idle_hold){
+            if(!idle_verified){block(Issue::Displacement);return;}
+            if(!good_since)good_since=sample;
+            if(sample-good_since>=100000)idle_hold=false;
         }
     }
     Step tick(std::uint64_t sample,std::uint64_t now,bool complete,

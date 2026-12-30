@@ -317,4 +317,33 @@ void explicit_runtime_recovery(){
     }
     std::puts("PASS explicit runtime reconfirmation: feedback-only eligibility, immutable first diagnostic, no automatic resume/enable replay, cold/drive/mode/send failures remain blocked");
 }
-int main(){acquisition();startup_budget();sequence();running_latch();explicit_runtime_recovery();}
+void idle_wkc(){
+    for(int test=0;test<10;++test){
+        Rig r;r.until(Phase::Confirmed);
+        auto frame=[&](unsigned flags,bool idle=true,uint64_t age=5){
+            r.time+=1000;
+            r.seq.observe_running(r.time,r.time+age,!flags,r.sw.data(),r.display,flags,idle);
+        };
+        frame(test==0?12:4,test!=1,test==2?3001:5);
+        if(test>=3){
+            assert(r.seq.holding_idle()&&r.seq.confirmed());
+            if(test==3)frame(4);
+            if(test==4)frame(0,false);
+            if(test==5){r.sw[0]=7;frame(0);}
+            if(test==6){r.display[1]=1;frame(0);}
+            if(test==7)r.seq.failed_send();
+            if(test>=8){
+                for(int i=0;i<100;++i){frame(0);assert(r.seq.holding_idle());}
+                frame(0);assert(!r.seq.holding_idle()&&r.seq.confirmed());
+                if(test==9){
+                    for(int i=0;i<900;++i)frame(0);
+                    frame(4);assert(r.seq.holding_idle());continue;
+                }
+                frame(4);
+            }
+        }
+        assert(!r.seq.holding_idle()&&r.seq.phase()==Phase::Blocked);
+    }
+    std::puts("PASS idle WKC admission, probation, cooldown and escalations");
+}
+int main(){acquisition();startup_budget();sequence();running_latch();explicit_runtime_recovery();idle_wkc();}

@@ -5,8 +5,9 @@
 namespace jog {
 namespace {
 double peak(const Q& v){return v.cwiseAbs().maxCoeff();}
-// Keep the existing absolute following bound independent of the override.
-constexpr double absolute_error=joint_rate*10*tracking_window*1e-6+.002;
+// Following bound sized for the 40 deg/s ceiling with margin (45 deg/s x
+// 100 ms + 2 mrad).  It was originally sized for only 10 deg/s.
+constexpr double absolute_error=joint_rate*45*tracking_window*1e-6+.002;
 bool valid(const Command& c){
     if(c.frame==Frame::Program)return !c.preset&&c.token&&c.program&&c.program->ready()&&
         c.program_id==c.program->id()&&c.axis==0&&c.sign==0&&c.speed==max_speed;
@@ -246,6 +247,19 @@ bool Controller::accept(const Command& c,Time now){
             if(!geometry_ok(o.target)||peak(c.program->start()-o.target)>.0001||c.program->duration()>=max_hold*1e-6)return false;
             point_time=0.;program_rate=1.;
         }
+        // Offline review only. Never initiate an escape or change the requested direction.
+        vertical_retreat=false;
+        if(c.frame!=Frame::Point&&c.frame!=Frame::Program&&!geometry_ok(o.target)){
+            if(!geometry_feedback_ok(o.target))return false;
+            if(c.frame!=Frame::Base||c.axis!=2||c.sign!=1||c.preset||
+               !geometry_transition_ok(o.target,o.target,true)){
+                // An inhibited press must not enter Settling or write even a
+                // stationary target. Retire its token like a directional stop.
+                held=c;o.token=c.token;o.reason=Reason::Limit;
+                return true;
+            }
+            vertical_retreat=true;
+        }
         origin=o.target;began=now;o.token=c.token;o.state=State::Moving;o.reason=Reason::None;
         jog_ceiling=joint_rate*max_speed;
         if(c.frame==Frame::Base||c.frame==Frame::Tool)start_pose=tcp(origin);
@@ -275,12 +289,17 @@ bool Controller::accept(const Command& c,Time now){
           c.issued<=held.issued||c.frame!=held.frame||c.sign!=held.sign||c.axis!=held.axis||c.preset!=held.preset)return false;
     }else return false;
     held=c;
+    if(vertical_retreat)held.speed=1; // latch the lowest setting for the entire manual press
     return true;
 }
 bool Controller::integrate(const Input& in,double step){
     Q desired=Q::Zero();
     const bool point=held.frame==Frame::Point,program=held.frame==Frame::Program;
     const bool planned=point||program;
+    // Finish this press as soon as the normal clearance has been regained.
+    // A continued hold must never fall through to the normal speed override.
+    if(vertical_retreat&&o.state==State::Moving&&geometry_ok(o.target))
+        stop(Reason::Limit,false);
     if(o.state==State::Moving&&!planned&&!velocity(o.target,held,start_pose,desired))stop(Reason::Singular,false);
     if(o.state!=State::Moving)desired.setZero();
     const Q before=o.velocity;
@@ -342,9 +361,9 @@ bool Controller::integrate(const Input& in,double step){
         Q finish=braking_travel(v);
         if(point&&peak(finish)>peak(held.goal-next))finish=held.goal-next;
         const bool limit=(planned?(!geometry_ok(next+finish)||!geometry_ok(next+.5*finish)):
-            (!geometry_transition_ok(o.target,next)||
-             !geometry_transition_ok(next,next+.5*finish)||
-             !geometry_transition_ok(next+.5*finish,next+finish)))||
+            (!geometry_transition_ok(o.target,next,vertical_retreat)||
+             !geometry_transition_ok(next,next+.5*finish,vertical_retreat)||
+             !geometry_transition_ok(next+.5*finish,next+finish,vertical_retreat)))||
              !quantized_geometry_ok(next+.5*finish)||!quantized_geometry_ok(next+finish);
         if(limit||(held.preset&&stroke_end(held,origin,next+finish))){
             stop(limit?Reason::Limit:Reason::Released,false);
@@ -356,7 +375,7 @@ bool Controller::integrate(const Input& in,double step){
     // integrate only until velocity reaches zero instead of passing the goal.
     if(!arrived&&o.state==State::Braking&&v.isZero(0))
         next=o.target+before*(.5*peak(before)/stop_slope);
-    if(planned?!geometry_ok(next):!geometry_transition_ok(o.target,next)){
+    if(planned?!geometry_ok(next):!geometry_transition_ok(o.target,next,vertical_retreat)){
         fault(Reason::Geometry);return false;
     }
     // Commands are absolute encoder counts. Their rounding does not accumulate

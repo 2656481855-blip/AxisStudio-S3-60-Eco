@@ -22,8 +22,27 @@ class GPU:
             num_ik_seeds=32,num_trajopt_seeds=4,enable_timeopt=False,
             optimizer_collision_activation_distance=.002,
             position_tolerance=.0008,orientation_tolerance=.005,interpolation_dt=.025,
-            self_collision_check=True,enable_trajopt=True,graph_planner_algorithm='rrt',
+            # Collision authority is the manufacturer's mesh model used by the
+            # controller validator and MoveIt vendor URDF.  cuRobo's coarse
+            # sphere cover is not a second, stricter collision standard; its
+            # world-obstacle checks remain active.  Every planned path is still
+            # checked by controller_path_check and MoveIt before acceptance.
+            self_collision_check=False,enable_trajopt=True,graph_planner_algorithm='rrt',
+            # cuRobo preallocates the RRT direct-edge buffer from its own joint
+            # range. Keep a wide +/-100 rad planning range (controller jogging
+            # has no practical angle stop) and size that buffer accordingly.
+            graph_planner_resources_config={'graph_planner_resources': {
+                'steer_buffer_size': 12000, 'cspace_similarity_threshold': 0.005,
+                'sample_rejection_ratio': 10, 'feasibility_buffer_size': 2000,
+                'sampler_seed': 0}},
             use_cuda_graph=True,random_seed=42)
+        # The flag above reaches only the optimizer rollouts.  cuRobo's final
+        # metrics rollout otherwise still applies its own coarse self-collision
+        # spheres and would reject the manufacturer-clear pose.  The vendor
+        # mesh FCL (controller validator + MoveIt vendor URDF) is the single
+        # self-collision authority; disables only the residual self metric.
+        for cost_cfg in cfg.trajopt_solver_config.core_cfg.metrics_rollout_config.get_cost_manager_configs():
+            cost_cfg.disable_self_collision()
         self.m=MotionPlanner(cfg)
         require(list(self.m.joint_names)==NAMES,'关节名称顺序与项目不符')
     def close(self):
@@ -94,7 +113,8 @@ class GPU:
         require(q.shape==joint.shape==(6,) and np.isfinite([q,joint]).all()
                 and (np.abs([q,joint])<LIMITS-.001).all(),'cuRobo 关节起点或终点无效')
         s=self.joints(q)
-        result=self.m.plan_cspace(self.joints(joint),s,max_attempts=2,enable_graph_attempt=2)
+        # cuRobo numbers attempts from zero. Retry with RRT seeds on attempt 1.
+        result=self.m.plan_cspace(self.joints(joint),s,max_attempts=2,enable_graph_attempt=1)
         require(result is not None and bool(result.success.reshape(-1)[0].item()),'cuRobo 未找到通过约束的轨迹')
         traj=result.get_interpolated_plan()
         require(list(traj.joint_names)==NAMES,'cuRobo 输出关节顺序错误')
@@ -105,7 +125,7 @@ class GPU:
             n=int(result.interpolated_last_tstep.reshape(-1)[0].item())
             require(0<n<=len(x),'无效的轨迹长度')
             x=x[:n]
-        require(len(x)>1 and np.isfinite(x).all() and np.max(np.abs(x))<2.51,'GPU 轨迹无效')
+        require(len(x)>1 and np.isfinite(x).all() and (np.abs(x)<LIMITS-.001).all(),'GPU 轨迹无效')
         require(np.max(np.abs(q-x[0]))<.00002,'起始位置不一致')
         x[0]=q
         require(np.max(np.abs(x[-1]-joint))<.0005,'关节终点偏差超限')

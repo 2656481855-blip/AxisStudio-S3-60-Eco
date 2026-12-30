@@ -27,3 +27,19 @@ html[data-page=vision] .fileTools,html[data-page=vision] .editTools{display:none
 #targetList button{min-width:32px;height:32px;padding:0 6px;font-variant-numeric:tabular-nums}
 #targetList button.selected{background:var(--blue);color:white;border-color:var(--blue)}
 #executionDetail.blocked{color:#b64822;font-size:12px}
+#contactInfo{padding:8px 10px;margin:8px 0;border-radius:7px;background:#f2f6fc;color:#405b7f;font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums;white-space:pre-line}
+#contactInfo.conflict{color:#99451d;background:#fff5ea}
+/* Manual multi-view capture: keep the single-view layout, add compact rows. */
+.multiLabel{font-size:11px;color:#71859e;white-space:nowrap}
+.multiProgress{font-size:11px;color:#4f6580;text-align:right;line-height:1.45;white-space:normal}
+.multiHint{font-size:10px;line-height:1.45;color:#8797ad;flex:1;min-width:130px}
+#multiActions[hidden],#captureModeBar[hidden],#cloudView[hidden],#captureLeft[hidden],#captureRight[hidden],#editView[hidden],#editViewLabel[hidden]{display:none}
+.multiBar,.multiActions{flex-wrap:wrap}
+#editView{border:1px solid var(--line);border-radius:6px;padding:5px 7px;font:inherit;font-size:11px;color:#314d72;background:white}
+#cloudView{flex:0 1 auto}
+#cloudView button{min-width:30px;padding:7px 8px}
+.verticalOption{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px;font-weight:600;cursor:pointer;color:#324d70}
+.verticalOption input{margin:0;width:16px;height:16px;accent-color:var(--blue);cursor:inherit}
+.verticalOption span{font-size:11px;font-weight:400;color:#687b97}
+.verticalOption:has(:checked){color:var(--blue)}
+.verticalOption:has(:disabled){opacity:.65;cursor:default}

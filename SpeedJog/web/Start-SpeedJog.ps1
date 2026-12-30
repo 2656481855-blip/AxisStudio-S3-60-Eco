@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$NoOpen, [switch]$CheckOnly, [switch]$NoObserve)
+param([switch]$NoOpen, [switch]$CheckOnly, [switch]$NoObserve, [switch]$WarmVision)
 $ErrorActionPreference = 'Stop'
 $url = 'http://127.0.0.1:8786/'
 $launchLog = Join-Path $PSScriptRoot 'launch-error.txt'
@@ -51,10 +51,11 @@ try {
         # separate, explicit browser action. All credentials remain in helpers.
         $relayArguments = @('-B', ('"' + $relayPath + '"'))
         if ($NoObserve) { $relayArguments += '--no-observe' }
+        if ($WarmVision) { $relayArguments += '--warm-vision' }
         $process = Start-Process -FilePath $pythonCommand.Source -ArgumentList $relayArguments `
             -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru `
             -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-        $limit = [DateTime]::UtcNow.AddSeconds(10)
+        $limit = [DateTime]::UtcNow.AddSeconds(30)
         do {
             Start-Sleep -Milliseconds 150
             $health = Get-SpeedJogHealth

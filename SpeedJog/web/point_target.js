@@ -5,7 +5,7 @@ window.PointTarget={
     const live=window.AxisLive;
     const root=document.createElement('section');root.id='targetTools';
     root.innerHTML='<div class="between"><h3>移至目标</h3><button class="textbtn" id="actualPose" disabled>目标取实测</button></div>'+
-      '<label class="targetRate">关节速度 <span><input id="targetSpeed" type="number" min="1" max="20" value="3" aria-label="移至目标关节速度"> °/s</span></label>'+
+      '<label class="targetRate">关节速度 <span><input id="targetSpeed" type="number" min="1" max="40" value="3" aria-label="移至目标关节速度"> °/s</span></label>'+
       '<button class="btn full" id="planTarget">'+icon('Route',16)+'规划到目标</button>'+
       '<div id="targetSummary" role="status">默认显示实测；编辑目标后按住执行</div>'+
       '<button id="moveTarget" class="btn blue full" disabled>按住移至目标</button>';
@@ -39,7 +39,7 @@ window.PointTarget={
     };
     function rate(){
       const n=speed.valueAsNumber;
-      if(!Number.isInteger(n)||n<1||n>20)throw Error('关节速度请填 1 至 20 的整数');
+      if(!Number.isInteger(n)||n<1||n>40)throw Error('关节速度请填 1 至 40 的整数');
       return n;
     }
     async function makePlan(feed,signal){

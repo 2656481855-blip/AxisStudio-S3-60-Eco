@@ -33,7 +33,7 @@ class PointMoveTest(unittest.TestCase):
         target = [.1, -.05, 0, .01, 0, .2]
         s.validate_segment.assert_called_once_with([0.]*6, target)
         self.assertEqual(plan['target'], target)
-        self.assertAlmostEqual(plan['duration'], .2/math.radians(10)+math.radians(10)/.2)
+        self.assertAlmostEqual(plan['duration'], .2/math.radians(10)+math.radians(10)/.4)
         self.assertEqual(plan['expires_ms'], 30000)
         self.req['target'][0] = plan['target'][0] = .35
         start = self.start(plan)
@@ -61,11 +61,18 @@ class PointMoveTest(unittest.TestCase):
                                          100000, -50000, 0, 10000, 0, 200000))
         self.assertEqual(frames[2], (60, ipc.MAGIC, 2, 0, 1, 2, 0, 3, 0, 0, 0, 1, 0))
 
+    def test_no_joint_angle_stop_and_speed_allow_multiturn_and_40(self):
+        goal = [9.0, -9.0, 20.0, -20.0, 3.0, -3.0]
+        plan = self.s.plan_point(dict(self.req, target=goal, speed=40))
+        self.assertEqual(plan['speed'], 40)
+        self.assertEqual(plan['target'], goal)
+        self.assertGreater(plan['duration'], 0)
+
     def test_invalid_plans(self):
-        for changes in (dict(speed=True), dict(speed=0), dict(speed=21), dict(speed=2.5),
+        for changes in (dict(speed=True), dict(speed=0), dict(speed=41), dict(speed=2.5),
                         dict(generation='old'), dict(target=[0]*6), dict(target=[1]*5),
                         dict(target=[True]*6), dict(target=[math.nan]*6),
-                        dict(target=[2.4969999, 0, 0, 0, 0, 0]), dict(target=[2]*6),
+                        dict(target=[2000., 0, 0, 0, 0, 0]), dict(target=[2000.]*6),
                         dict(target=[1.5]*6, speed=1)):
             self.assertRaises(ValueError, self.s.plan_point, dict(self.req, **changes))
         self.s.validate_segment.assert_not_called()

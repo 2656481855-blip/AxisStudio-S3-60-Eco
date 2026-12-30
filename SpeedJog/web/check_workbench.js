@@ -71,7 +71,10 @@ async function sample(q){
   assert.equal(node('#model').style.visibility,'hidden');assert.equal(posts.length,0);
   assert.equal(node('#dragHandle').hidden,true);
   assert.doesNotMatch(source('program.html'),/model_jog\.js|program_drag\.js|point_target\.js|记录模型点|编辑目标|id="manualPanel"|id="toTarget"/);
-  assert.equal((source('chrome.html').match(/href="\/jog"/g)||[]).length,1,'one live teaching entry');
+  assert.equal((source('chrome.html').match(/data-open-jog/g)||[]).length,1,'one shared jog toggle');
+  for(const name of ['program.html','camera_library.html','chrome.html']){
+    assert.match(source(name),/data-open-jog/);assert.doesNotMatch(source(name),/href="\/jog"/);
+  }
   assert.doesNotMatch(source('chrome.html')+source('program.html')+source('speedjog.html'),/href="\/teach"/);
   assert.equal(win.ProgramDrag,undefined);assert.equal(win.ModelJog,undefined);assert.equal(win.PointTarget,undefined);
   await sample(q0);

@@ -88,7 +88,7 @@ int main(){
             assert(path.append({i*50000,origin+a*(t<=2?.5*u*u:4.-.5*u*u),a*u}));
         }
         assert(path.finish());
-        r.held={jog::Action::Start,Frame::Program,0,0,20,1,1,r.input.now_us+1000,0};
+        r.held={jog::Action::Start,Frame::Program,0,0,jog::max_speed,1,1,r.input.now_us+1000,0};
         r.held.program=&path;r.held.program_id=path.id();r.tick(r.held);
         double fastest=0,elapsed=0;
         for(int i=1;i<13000&&r.out.state.state==State::Moving;++i){
@@ -128,7 +128,10 @@ int main(){
         const double rate=std::abs(r.out.state.velocity(0))/jog::joint_rate;
         assert(rate>7.&&rate<=20.000001);
         if(delay==20)assert(rate>19.99);
-        if(delay>=60)assert(rate<19.);
+        // The following bound is now sized for the 45 deg/s ceiling
+        // (45 deg/s x 100 ms + 2 mrad), so a 20 deg/s command reaches full
+        // speed even at 100 ms simulated feedback delay.
+        assert(rate>19.);
         assert(r.run(250));
         assert(std::abs(r.out.state.velocity(0))/jog::joint_rate<=rate+1e-7);
         const auto t=r.input.now_us;
@@ -141,7 +144,7 @@ int main(){
         const auto brake=(r.input.now_us-t)/1000;
         for(int i=0;i<150;++i)r.tick();
         assert(r.out.state.state==State::Idle&&r.out.state.reason==Reason::Released);
-        assert(r.max_current_error<=10*jog::joint_rate*.1+.002);
+        assert(r.max_current_error<=45*jog::joint_rate*.1+.002);
         if(sign>0)std::printf("J1 delay=%d ms speed=%.2f peak_error=%.3f deg brake=%d ms\n",
             delay,rate,r.max_current_error/jog::joint_rate,int(brake));
     }
